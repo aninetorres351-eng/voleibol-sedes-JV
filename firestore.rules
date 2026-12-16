@@ -20,12 +20,55 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+    function isSignedInAny() {
+      return request.auth != null;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+    function isPrimaryAdmin() {
+      return isSignedInAny()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'ltorresvargas41@gmail.com';
+    }
+
+    function isWorkspaceOwner(userId) {
+      return isPrimaryAdmin() && request.auth.uid == userId;
+    }
+
+    function staffMemberDocPath() {
+      return /databases/$(database)/documents/staffMembers/$(request.auth.uid);
+    }
+
+    function hasActiveStaffMembership(userId) {
+      return isSignedInAny()
+        && exists(staffMemberDocPath())
+        && get(staffMemberDocPath()).data.ownerId == userId
+        && get(staffMemberDocPath()).data.active == true;
+    }
+
+    function staffRole() {
+      return get(staffMemberDocPath()).data.role;
+    }
+
+    function staffBranch() {
+      return get(staffMemberDocPath()).data.assignedBranch;
+    }
+
+    function canReadBranchData(userId, branch) {
+      return isWorkspaceOwner(userId) || (
+        hasActiveStaffMembership(userId) && (
+          staffRole() == 'ADMINISTRADOR' ||
+          branch == staffBranch()
+        )
+      );
+    }
+
+    function canEditBranchData(userId, branch) {
+      return isWorkspaceOwner(userId) || (
+        hasActiveStaffMembership(userId) && (
+          staffRole() == 'ADMINISTRADOR' ||
+          (staffRole() == 'EDITOR' && branch == staffBranch())
+        )
+      );
     }
 
     function parentUserExists(userId) {
@@ -208,30 +251,59 @@ service cloud.firestore {
 
     function isValidStaffUserRecord(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'fullName', 'usernameOrEmail', 'role',
-          'pinSalt', 'pinHash', 'active', 'createdAt', 'updatedAt'
+          'ownerId', 'fullName', 'usernameOrEmail', 'role', 'active', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'fullName', 'usernameOrEmail', 'role', 'assignedBranch',
-          'pinSalt', 'pinHash', 'active', 'createdAt', 'updatedAt'
+          'ownerId', 'authUid', 'fullName', 'usernameOrEmail', 'loginAlias',
+          'role', 'assignedBranch', 'pinSalt', 'pinHash', 'active', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string
         && data.ownerId == userId
         && isValidId(data.ownerId)
+        && (!('authUid' in data) || isValidId(data.authUid))
         && data.fullName is string
         && data.fullName.size() > 0
         && data.fullName.size() <= 120
         && data.usernameOrEmail is string
         && data.usernameOrEmail.size() > 0
         && data.usernameOrEmail.size() <= 120
+        && (!('loginAlias' in data) || (data.loginAlias is string && data.loginAlias.size() <= 120))
         && isValidStaffRole(data.role)
         && (!('assignedBranch' in data) || isValidBranch(data.assignedBranch))
-        && data.pinSalt is string
-        && data.pinSalt.size() >= 8
-        && data.pinSalt.size() <= 64
-        && data.pinHash is string
-        && data.pinHash.size() >= 32
-        && data.pinHash.size() <= 128
+        && (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() >= 8 && data.pinSalt.size() <= 64))
+        && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() >= 32 && data.pinHash.size() <= 128))
+        && (('authUid' in data) || ('pinSalt' in data && 'pinHash' in data))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMemberLink(data, authUid) {
+      return data.keys().hasAll([
+          'authUid', 'ownerId', 'staffId', 'fullName', 'usernameOrEmail',
+          'role', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authUid', 'ownerId', 'staffId', 'fullName', 'usernameOrEmail',
+          'loginAlias', 'role', 'assignedBranch', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.authUid is string
+        && data.authUid == authUid
+        && isValidId(data.authUid)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.staffId is string
+        && isValidId(data.staffId)
+        && data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 120
+        && data.usernameOrEmail is string
+        && data.usernameOrEmail.size() > 0
+        && data.usernameOrEmail.size() <= 120
+        && (!('loginAlias' in data) || (data.loginAlias is string && data.loginAlias.size() <= 120))
+        && isValidStaffRole(data.role)
+        && (!('assignedBranch' in data) || isValidBranch(data.assignedBranch))
+        && (data.role == 'ADMINISTRADOR' || ('assignedBranch' in data && isValidBranch(data.assignedBranch)))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -264,16 +336,44 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Staff auth-uid directory: each staff member can only read their own link; only Primary Admin can manage
+    match /staffMembers/{authUid} {
+      allow get: if isValidId(authUid)
+        && isSignedInAny()
+        && (request.auth.uid == authUid || isPrimaryAdmin());
+      allow list: if false;
+      allow create: if isValidId(authUid)
+        && isValidStaffMemberLink(incoming(), authUid)
+        && isWorkspaceOwner(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && parentUserExists(incoming().ownerId);
+      allow update: if isValidId(authUid)
+        && isValidStaffMemberLink(incoming(), authUid)
+        && isWorkspaceOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().authUid == existing().authUid
+        && incoming().staffId == existing().staffId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'usernameOrEmail', 'loginAlias', 'role', 'assignedBranch', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidId(authUid)
+        && isWorkspaceOwner(existing().ownerId);
+    }
+
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
+      allow get: if isValidId(userId)
+        && (isWorkspaceOwner(userId) || hasActiveStaffMembership(userId));
       allow list: if false;
       allow create: if isValidId(userId)
-        && isOwner(userId)
+        && isWorkspaceOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isOwner(userId)
+        && isWorkspaceOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -286,24 +386,28 @@ service cloud.firestore {
       match /students/{studentId} {
         allow get: if isValidId(userId)
           && isValidId(studentId)
-          && isOwner(userId)
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (hasActiveStaffMembership(userId)
+              && existing().ownerId == userId
+              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+          );
         allow create: if isValidId(userId)
           && isValidId(studentId)
-          && isOwner(userId)
           && isValidStudentRecord(incoming(), userId)
           && ('branch' in incoming())
           && isValidBranch(incoming().branch)
+          && canEditBranchData(userId, incoming().branch)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(studentId)
-          && isOwner(userId)
           && isValidStudentRecord(incoming(), userId)
+          && canEditBranchData(userId, existing().branch)
           && incoming().ownerId == existing().ownerId
           && incoming().modality == existing().modality
           && incoming().year == existing().year
@@ -312,7 +416,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            (!('branch' in existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            (!('branch' in existing()) && canEditBranchData(userId, incoming().branch) && incoming().diff(existing()).affectedKeys().hasOnly([
               'boleta', 'fullName', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
             ])) ||
             (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -322,31 +426,35 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(studentId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
       }
 
       match /expenses/{expenseId} {
         allow get: if isValidId(userId)
           && isValidId(expenseId)
-          && isOwner(userId)
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (hasActiveStaffMembership(userId)
+              && existing().ownerId == userId
+              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+          );
         allow create: if isValidId(userId)
           && isValidId(expenseId)
-          && isOwner(userId)
           && isValidExpenseRecord(incoming(), userId)
           && ('branch' in incoming())
           && isValidBranch(incoming().branch)
+          && canEditBranchData(userId, incoming().branch)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(expenseId)
-          && isOwner(userId)
           && isValidExpenseRecord(incoming(), userId)
+          && canEditBranchData(userId, existing().branch)
           && incoming().ownerId == existing().ownerId
           && incoming().modality == existing().modality
           && incoming().year == existing().year
@@ -355,7 +463,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            (!('branch' in existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+            (!('branch' in existing()) && canEditBranchData(userId, incoming().branch) && incoming().diff(existing()).affectedKeys().hasOnly([
               'concept', 'dailyAmounts', 'order', 'branch', 'updatedAt'
             ])) ||
             (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -365,30 +473,34 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(expenseId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
       }
 
       match /movements/{movementId} {
         allow get: if isValidId(userId)
           && isValidId(movementId)
-          && isOwner(userId)
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (hasActiveStaffMembership(userId)
+              && existing().ownerId == userId
+              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+          );
         allow create: if isValidId(userId)
           && isValidId(movementId)
-          && isOwner(userId)
           && isValidMovementRecord(incoming(), userId)
           && ('branch' in incoming())
           && isValidBranch(incoming().branch)
+          && canEditBranchData(userId, incoming().branch)
           && incoming().createdAt == request.time
           && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(movementId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && isValidMovementRecord(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().type == existing().type
@@ -408,21 +520,21 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(movementId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
       }
 
       match /staffUsers/{staffId} {
         allow get: if isValidId(userId)
           && isValidId(staffId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && isWorkspaceOwner(userId)
+          && existing().ownerId == userId;
         allow create: if isValidId(userId)
           && isValidId(staffId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && isValidStaffUserRecord(incoming(), userId)
           && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
           && incoming().createdAt == request.time
@@ -430,40 +542,44 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(staffId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && isValidStaffUserRecord(incoming(), userId)
           && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'usernameOrEmail', 'role', 'assignedBranch', 'pinSalt', 'pinHash', 'active', 'updatedAt'
+            'authUid', 'fullName', 'usernameOrEmail', 'loginAlias', 'role', 'assignedBranch', 'pinSalt', 'pinHash', 'active', 'updatedAt'
           ])
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(staffId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
       }
 
       match /evidences/{evidenceId} {
         allow get: if isValidId(userId)
           && isValidId(evidenceId)
-          && isOwner(userId)
-          && parentUserExists(userId);
+          && parentUserExists(userId)
+          && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (hasActiveStaffMembership(userId)
+              && existing().ownerId == userId
+              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+          );
         allow create: if isValidId(userId)
           && isValidId(evidenceId)
-          && isOwner(userId)
           && isValidEvidenceRecord(incoming(), userId)
+          && canEditBranchData(userId, incoming().branch)
           && incoming().createdAt == request.time
           && parentUserExists(userId);
         allow update: if false;
         allow delete: if isValidId(userId)
           && isValidId(evidenceId)
-          && isOwner(userId)
+          && isWorkspaceOwner(userId)
           && parentUserExists(userId);
       }
     }

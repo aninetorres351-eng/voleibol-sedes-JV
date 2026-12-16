@@ -2,12 +2,12 @@
   "entities": {
     "UserLedgerProfile": {
       "title": "UserLedgerProfile",
-      "description": "Configuración principal del libro contable del club para el usuario propietario",
+      "description": "Configuración principal del libro contable del club para el administrador propietario",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "UID del propietario autenticado",
+          "description": "UID del administrador propietario autenticado con Google",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "maxLength": 128
         },
@@ -47,6 +47,83 @@
         "clubName",
         "selectedYear",
         "selectedModality",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffMemberLink": {
+      "title": "StaffMemberLink",
+      "description": "Vínculo de autenticación de Firebase Auth para encargados de sede hacia el espacio contable del club, rol y sede asignada",
+      "type": "object",
+      "properties": {
+        "authUid": {
+          "type": "string",
+          "description": "UID en Firebase Authentication del encargado de sede",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID del Administrador propietario del espacio del club",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "staffId": {
+          "type": "string",
+          "description": "ID del documento en staffUsers",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Nombre completo del encargado",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "usernameOrEmail": {
+          "type": "string",
+          "description": "Correo normalizado de acceso en Firebase Auth",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "loginAlias": {
+          "type": "string",
+          "description": "Nombre de usuario corto o correo ingresado",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Rol del encargado de sede",
+          "enum": ["ADMINISTRADOR", "EDITOR", "SOLO_VISTA"]
+        },
+        "assignedBranch": {
+          "type": "string",
+          "description": "Sede asignada obligatoria para Editor o Solo Vista",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Estado habilitado de la cuenta"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización en servidor"
+        }
+      },
+      "required": [
+        "authUid",
+        "ownerId",
+        "staffId",
+        "fullName",
+        "usernameOrEmail",
+        "role",
+        "active",
         "createdAt",
         "updatedAt"
       ]
@@ -335,12 +412,18 @@
     },
     "StaffUserRecord": {
       "title": "StaffUserRecord",
-      "description": "Usuario operador del club con rol asignado, sede asignada y hash de PIN/contraseña",
+      "description": "Encargado de sede registrado con Firebase Auth, rol asignado y sede asignada",
       "type": "object",
       "properties": {
         "ownerId": {
           "type": "string",
-          "description": "UID del propietario principal",
+          "description": "UID del administrador propietario principal",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "authUid": {
+          "type": "string",
+          "description": "UID de Firebase Authentication del usuario encargado",
           "pattern": "^[a-zA-Z0-9_\\-]+$",
           "maxLength": 128
         },
@@ -352,8 +435,13 @@
         },
         "usernameOrEmail": {
           "type": "string",
-          "description": "Correo o nombre de usuario",
+          "description": "Correo normalizado o nombre de usuario",
           "minLength": 1,
+          "maxLength": 120
+        },
+        "loginAlias": {
+          "type": "string",
+          "description": "Usuario corto o correo ingresado por el administrador",
           "maxLength": 120
         },
         "role": {
@@ -368,13 +456,13 @@
         },
         "pinSalt": {
           "type": "string",
-          "description": "Sal aleatoria en hexadecimal para verificar PIN/contraseña",
+          "description": "Sal aleatoria heredada opcional",
           "minLength": 8,
           "maxLength": 64
         },
         "pinHash": {
           "type": "string",
-          "description": "Hash SHA-256 de PIN/contraseña con sal",
+          "description": "Hash heredado opcional",
           "minLength": 32,
           "maxLength": 128
         },
@@ -398,8 +486,6 @@
         "fullName",
         "usernameOrEmail",
         "role",
-        "pinSalt",
-        "pinHash",
         "active",
         "createdAt",
         "updatedAt"
@@ -468,7 +554,11 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserLedgerProfile" },
-      "description": "Documento raíz del usuario propietario con preferencias activas"
+      "description": "Documento raíz del administrador propietario con preferencias activas"
+    },
+    "/staffMembers/{authUid}": {
+      "schema": { "$ref": "#/entities/StaffMemberLink" },
+      "description": "Índice de acceso por UID de Firebase Auth para encargados de sede (rol y sede asignada)"
     },
     "/users/{userId}/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentRecord" },
@@ -484,7 +574,7 @@
     },
     "/users/{userId}/staffUsers/{staffId}": {
       "schema": { "$ref": "#/entities/StaffUserRecord" },
-      "description": "Usuarios operadores con roles (Administrador, Editor, Solo Vista) y sede asignada"
+      "description": "Usuarios encargados con roles y sede asignada administrados por el propietario"
     },
     "/users/{userId}/evidences/{evidenceId}": {
       "schema": { "$ref": "#/entities/EvidenceRecord" },

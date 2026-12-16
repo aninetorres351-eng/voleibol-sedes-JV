@@ -1,5 +1,11 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -9,6 +15,32 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const SECONDARY_APP_NAME = 'Secondary';
+
+function getSecondaryAuth() {
+  const existing = getApps().find((a) => a.name === SECONDARY_APP_NAME);
+  const secondaryApp = existing ?? initializeApp(firebaseConfig, SECONDARY_APP_NAME);
+  return getAuth(secondaryApp);
+}
+
+export async function createStaffAuthAccount(
+  email: string,
+  password: string,
+  displayName: string
+): Promise<string> {
+  const secondaryAuth = getSecondaryAuth();
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    const cleanName = displayName.trim().slice(0, 120);
+    if (cleanName) {
+      await updateProfile(cred.user, { displayName: cleanName });
+    }
+    return cred.user.uid;
+  } finally {
+    await signOut(secondaryAuth).catch(() => {});
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import {
-  Check,
   Eye,
-  KeyRound,
+  EyeOff,
   MapPin,
   Pencil,
   Plus,
@@ -14,7 +13,6 @@ import {
   X,
 } from 'lucide-react';
 import type { BranchId, StaffUserRecord, UserRole } from '../types/club';
-import { generatePinSalt, hashPinWithSalt, verifyPinHash } from '../utils/pinHash';
 import {
   BRANCH_IDS,
   BRANCH_LABELS,
@@ -23,6 +21,10 @@ import {
   getBranchBadgeClasses,
   sanitizeBranchId,
 } from '../utils/branches';
+import {
+  mapFirebaseAuthError,
+  validateStaffUsernameInput,
+} from '../utils/authHelpers';
 
 export interface ActiveOperatorInfo {
   id: string;
@@ -68,22 +70,21 @@ interface UsersManagementModalProps {
   onCreateUser: (payload: {
     fullName: string;
     usernameOrEmail: string;
-    role: UserRole;
-    assignedBranch?: BranchId;
-    pinSalt: string;
-    pinHash: string;
+    loginAlias: string;
+    password: string;
+    role: 'EDITOR' | 'SOLO_VISTA';
+    assignedBranch: BranchId;
   }) => Promise<void>;
   onUpdateUser: (
     staffId: string,
+    authUid: string | undefined,
     patch: {
       role?: UserRole;
       assignedBranch?: BranchId;
       active?: boolean;
-      pinSalt?: string;
-      pinHash?: string;
     }
   ) => Promise<void>;
-  onDeleteUser: (staffId: string) => Promise<void>;
+  onDeleteUser: (staffId: string, authUid: string | undefined) => Promise<void>;
   onOpenSwitchOperator: () => void;
 }
 
@@ -100,74 +101,73 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
   onOpenSwitchOperator,
 }) => {
   const [fullName, setFullName] = useState('');
-  const [usernameOrEmail, setUsernameOrEmail] = useState('');
-  const [pinOrPassword, setPinOrPassword] = useState('');
-  const [role, setRole] = useState<UserRole>('EDITOR');
+  const [usernameInput, setUsernameInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState<'EDITOR' | 'SOLO_VISTA'>('EDITOR');
   const [assignedBranch, setAssignedBranch] = useState<BranchId>(DEFAULT_BRANCH);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  const [resetPinUserId, setResetPinUserId] = useState<string | null>(null);
-  const [newPinDraft, setNewPinDraft] = useState('');
-
   if (!isOpen) return null;
+
+  const previewParsed = usernameInput.trim()
+    ? validateStaffUsernameInput(usernameInput)
+    : null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
     const cleanName = fullName.trim();
-    const cleanUser = usernameOrEmail.trim();
-    const cleanPin = pinOrPassword.trim();
+    if (!cleanName) {
+      setFormError('Completa el nombre completo del encargado.');
+      return;
+    }
 
-    if (!cleanName || !cleanUser) {
-      setFormError('Completa el nombre y el usuario o correo.');
+    const parsedUser = validateStaffUsernameInput(usernameInput);
+    if (parsedUser.error) {
+      setFormError(parsedUser.error);
       return;
     }
-    if (cleanPin.length < 4) {
-      setFormError('La contraseña o PIN debe tener al menos 4 caracteres.');
+
+    if (passwordInput.length < 6) {
+      setFormError('La contraseña debe tener al menos 6 caracteres.');
       return;
     }
+
     const duplicate = staffUsers.some(
-      (u) => u.usernameOrEmail.trim().toLowerCase() === cleanUser.toLowerCase()
+      (u) =>
+        u.usernameOrEmail.trim().toLowerCase() === parsedUser.email.toLowerCase() ||
+        (u.loginAlias &&
+          u.loginAlias.trim().toLowerCase() === parsedUser.alias.toLowerCase())
     );
     if (duplicate) {
-      setFormError('Ya existe un usuario con ese correo o identificador.');
+      setFormError('Ya existe un encargado registrado con ese usuario o correo.');
       return;
     }
 
     setIsSaving(true);
     try {
-      const salt = generatePinSalt();
-      const hash = await hashPinWithSalt(cleanPin, salt);
       await onCreateUser({
         fullName: cleanName,
-        usernameOrEmail: cleanUser,
+        usernameOrEmail: parsedUser.email,
+        loginAlias: parsedUser.alias,
+        password: passwordInput,
         role,
-        assignedBranch: role === 'ADMINISTRADOR' ? undefined : assignedBranch,
-        pinSalt: salt,
-        pinHash: hash,
+        assignedBranch,
       });
       setFullName('');
-      setUsernameOrEmail('');
-      setPinOrPassword('');
+      setUsernameInput('');
+      setPasswordInput('');
+      setShowPassword(false);
       setRole('EDITOR');
       setAssignedBranch(DEFAULT_BRANCH);
-    } catch {
-      setFormError('No se pudo guardar el usuario en la nube.');
+    } catch (err) {
+      setFormError(mapFirebaseAuthError(err));
     } finally {
       setIsSaving(false);
     }
-  };
-
-  const handleSaveResetPin = async (staffId: string) => {
-    const cleanPin = newPinDraft.trim();
-    if (cleanPin.length < 4) return;
-    const salt = generatePinSalt();
-    const hash = await hashPinWithSalt(cleanPin, salt);
-    await onUpdateUser(staffId, { pinSalt: salt, pinHash: hash });
-    setResetPinUserId(null);
-    setNewPinDraft('');
   };
 
   return (
@@ -189,10 +189,10 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                 id="users-management-title"
                 className="text-sm font-bold text-slate-900 truncate"
               >
-                Usuarios, Roles y Sede Asignada
+                Usuarios, Permisos y Sede Asignada
               </h3>
               <p className="text-xs text-slate-500 mt-0.5 truncate">
-                Asigna permisos y restringe la visibilidad estrictamente por sede para Editor o Solo Vista
+                Crea cuentas con usuario y contraseña bloqueadas estrictamente en su sede asignada
               </p>
             </div>
           </div>
@@ -217,7 +217,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                   Administrador Principal (Google): {primaryOwnerName || primaryOwnerEmail}
                 </div>
                 <div className="text-slate-600 truncate">
-                  Operador actual:{' '}
+                  Vista actual:{' '}
                   <strong className="text-slate-900">{activeOperator.fullName}</strong> (
                   {ROLE_LABELS[activeOperator.role]} ·{' '}
                   {activeOperator.role === 'ADMINISTRADOR'
@@ -228,17 +228,19 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSwitchOperator();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-white border border-blue-300 hover:bg-blue-50 rounded-lg cursor-pointer whitespace-nowrap"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              Probar / Cambiar Operador
-            </button>
+            {staffUsers.some((u) => u.active) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSwitchOperator();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-white border border-blue-300 hover:bg-blue-50 rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                Previsualizar Sede de Encargado
+              </button>
+            )}
           </div>
 
           {/* Create User Form */}
@@ -247,7 +249,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
             className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3"
           >
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Nuevo Usuario
+              Crear Encargado de Sede
             </h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
@@ -268,47 +270,65 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Correo o Usuario *
+                  Usuario o Correo *
                 </label>
                 <input
                   type="text"
                   required
                   maxLength={120}
-                  value={usernameOrEmail}
-                  onChange={(e) => setUsernameOrEmail(e.target.value)}
-                  placeholder="Ej. caja1 o correo@club.pe"
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value)}
+                  placeholder="Ej. sanmiguel1"
                   className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
                 />
+                {previewParsed && !previewParsed.error && !usernameInput.includes('@') && (
+                  <p className="text-[10px] text-blue-800 mt-1 truncate">
+                    Acceso: <span className="font-mono">{previewParsed.email}</span>
+                  </p>
+                )}
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Contraseña / PIN *
+                  Contraseña (mín. 6) *
                 </label>
-                <input
-                  type="password"
-                  required
-                  minLength={4}
-                  maxLength={32}
-                  value={pinOrPassword}
-                  onChange={(e) => setPinOrPassword(e.target.value)}
-                  placeholder="Mínimo 4 caracteres"
-                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    maxLength={64}
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Mínimo 6 caracteres"
+                    className="w-full pl-2.5 pr-8 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar' : 'Mostrar'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Rol asignado *
+                  Rol *
                 </label>
                 <select
                   value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
+                  onChange={(e) => setRole(e.target.value as 'EDITOR' | 'SOLO_VISTA')}
                   className="w-full px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 cursor-pointer"
                 >
                   <option value="EDITOR">Editor (Cajero / Secretaría)</option>
                   <option value="SOLO_VISTA">Solo Vista</option>
-                  <option value="ADMINISTRADOR">Administrador</option>
                 </select>
               </div>
 
@@ -316,24 +336,18 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Sede Asignada *
                 </label>
-                {role === 'ADMINISTRADOR' ? (
-                  <div className="px-2.5 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-200 rounded-lg truncate">
-                    Todas las Sedes (3)
-                  </div>
-                ) : (
-                  <select
-                    required
-                    value={assignedBranch}
-                    onChange={(e) => setAssignedBranch(e.target.value as BranchId)}
-                    className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 cursor-pointer"
-                  >
-                    {BRANCH_IDS.map((bId) => (
-                      <option key={bId} value={bId}>
-                        {BRANCH_LABELS[bId]}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <select
+                  required
+                  value={assignedBranch}
+                  onChange={(e) => setAssignedBranch(e.target.value as BranchId)}
+                  className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900 cursor-pointer"
+                >
+                  {BRANCH_IDS.map((bId) => (
+                    <option key={bId} value={bId}>
+                      {BRANCH_LABELS[bId]}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -345,7 +359,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {isSaving ? 'Guardando...' : 'Crear Usuario'}
+                {isSaving ? 'Creando cuenta...' : 'Crear Encargado'}
               </button>
             </div>
 
@@ -359,7 +373,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
           {/* Users List */}
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Usuarios Registrados ({staffUsers.length})
+              Encargados Registrados ({staffUsers.length})
             </h4>
 
             <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -367,7 +381,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                 <thead>
                   <tr className="bg-slate-900 text-white">
                     <th className="py-2.5 px-3 text-left font-bold">Nombre</th>
-                    <th className="py-2.5 px-3 text-left font-bold">Usuario / Correo</th>
+                    <th className="py-2.5 px-3 text-left font-bold">Usuario / Correo de acceso</th>
                     <th className="py-2.5 px-3 text-left font-bold">Rol</th>
                     <th className="py-2.5 px-3 text-left font-bold">Sede Asignada</th>
                     <th className="py-2.5 px-3 text-center font-bold">Estado</th>
@@ -378,13 +392,15 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                   {staffUsers.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-8 px-4 text-center text-slate-500">
-                        Aún no has creado usuarios adicionales. Agrega un Cajero/Editor o un usuario de Solo Vista asignado a una sede.
+                        Aún no has creado encargados de sede. Crea un usuario arriba con su rol y sede asignada.
                       </td>
                     </tr>
                   ) : (
                     staffUsers.map((stu, idx) => {
-                      const isResetting = resetPinUserId === stu.id;
                       const safeBranch = sanitizeBranchId(stu.assignedBranch);
+                      const hasDifferentAlias =
+                        stu.loginAlias &&
+                        stu.loginAlias.toLowerCase() !== stu.usernameOrEmail.toLowerCase();
                       return (
                         <tr
                           key={stu.id}
@@ -393,62 +409,62 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                           <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
                             {stu.fullName}
                           </td>
-                          <td className="py-2.5 px-3 font-mono text-slate-700">
-                            {stu.usernameOrEmail}
+                          <td className="py-2.5 px-3">
+                            <div className="font-mono text-slate-800">
+                              {hasDifferentAlias ? stu.loginAlias : stu.usernameOrEmail}
+                            </div>
+                            {hasDifferentAlias && (
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {stu.usernameOrEmail}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-3">
                             <select
-                              value={stu.role}
+                              value={stu.role === 'ADMINISTRADOR' ? 'EDITOR' : stu.role}
                               aria-label={`Rol de ${stu.fullName}`}
                               onChange={(e) => {
-                                const nextRole = e.target.value as UserRole;
-                                void onUpdateUser(stu.id, {
+                                const nextRole = e.target.value as 'EDITOR' | 'SOLO_VISTA';
+                                void onUpdateUser(stu.id, stu.authUid, {
                                   role: nextRole,
-                                  assignedBranch:
-                                    nextRole === 'ADMINISTRADOR' ? undefined : safeBranch,
+                                  assignedBranch: safeBranch,
                                 });
                               }}
                               className={`px-2 py-1 text-[11px] font-bold rounded-md border cursor-pointer focus:outline-none ${getRoleBadgeClasses(
                                 stu.role
                               )}`}
                             >
-                              <option value="ADMINISTRADOR">Administrador</option>
                               <option value="EDITOR">Editor (Cajero / Secretaría)</option>
                               <option value="SOLO_VISTA">Solo Vista</option>
                             </select>
                           </td>
                           <td className="py-2.5 px-3 whitespace-nowrap">
-                            {stu.role === 'ADMINISTRADOR' ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-blue-50 text-blue-900 border border-blue-200 rounded-md">
-                                <MapPin className="w-3 h-3" />
-                                Todas las Sedes
-                              </span>
-                            ) : (
-                              <select
-                                value={safeBranch}
-                                aria-label={`Sede asignada de ${stu.fullName}`}
-                                onChange={(e) =>
-                                  void onUpdateUser(stu.id, {
-                                    assignedBranch: e.target.value as BranchId,
-                                  })
-                                }
-                                className={`px-2 py-1 text-[11px] font-bold rounded-md border cursor-pointer focus:outline-none ${getBranchBadgeClasses(
-                                  safeBranch
-                                )}`}
-                              >
-                                {BRANCH_IDS.map((bId) => (
-                                  <option key={bId} value={bId}>
-                                    {BRANCH_LABELS[bId]}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
+                            <select
+                              value={safeBranch}
+                              aria-label={`Sede asignada de ${stu.fullName}`}
+                              onChange={(e) =>
+                                void onUpdateUser(stu.id, stu.authUid, {
+                                  assignedBranch: e.target.value as BranchId,
+                                })
+                              }
+                              className={`px-2 py-1 text-[11px] font-bold rounded-md border cursor-pointer focus:outline-none ${getBranchBadgeClasses(
+                                safeBranch
+                              )}`}
+                            >
+                              {BRANCH_IDS.map((bId) => (
+                                <option key={bId} value={bId}>
+                                  {BRANCH_LABELS[bId]}
+                                </option>
+                              ))}
+                            </select>
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <button
                               type="button"
                               onClick={() =>
-                                void onUpdateUser(stu.id, { active: !stu.active })
+                                void onUpdateUser(stu.id, stu.authUid, {
+                                  active: !stu.active,
+                                })
                               }
                               className={`px-2 py-0.5 text-[11px] font-semibold rounded-md border cursor-pointer ${
                                 stu.active
@@ -460,60 +476,15 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                             </button>
                           </td>
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                            {isResetting ? (
-                              <div className="inline-flex items-center gap-1">
-                                <input
-                                  type="password"
-                                  minLength={4}
-                                  value={newPinDraft}
-                                  onChange={(e) => setNewPinDraft(e.target.value)}
-                                  placeholder="Nuevo PIN"
-                                  className="w-24 px-2 py-1 text-xs font-mono border border-blue-900 rounded focus:outline-none"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSaveResetPin(stu.id)}
-                                  title="Guardar nuevo PIN"
-                                  className="p-1 text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setResetPinUserId(null);
-                                    setNewPinDraft('');
-                                  }}
-                                  title="Cancelar"
-                                  className="p-1 text-slate-500 hover:bg-slate-100 rounded cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setResetPinUserId(stu.id);
-                                    setNewPinDraft('');
-                                  }}
-                                  title="Cambiar PIN / Contraseña"
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-blue-900 hover:bg-blue-50 rounded cursor-pointer"
-                                >
-                                  <KeyRound className="w-3 h-3" />
-                                  PIN
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void onDeleteUser(stu.id)}
-                                  title={`Eliminar usuario ${stu.fullName}`}
-                                  className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteUser(stu.id, stu.authUid)}
+                              title={`Eliminar usuario ${stu.fullName}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Eliminar
+                            </button>
                           </td>
                         </tr>
                       );
@@ -528,7 +499,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
             <div className="p-2.5 rounded-lg bg-blue-50/50 border border-blue-200">
               <div className="font-bold text-blue-900 flex items-center gap-1">
-                <Shield className="w-3 h-3" /> Administrador
+                <Shield className="w-3 h-3" /> Administrador (Google)
               </div>
               <p className="text-slate-600 mt-0.5">{ROLE_DESCRIPTIONS.ADMINISTRADOR}</p>
             </div>
@@ -568,7 +539,7 @@ interface SwitchOperatorModalProps {
   primaryOwnerEmail: string;
   onClose: () => void;
   onSelectStaffOperator: (staff: StaffUserRecord) => void;
-  onRestorePrimaryAdmin: () => Promise<void>;
+  onRestorePrimaryAdmin: () => void;
 }
 
 export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
@@ -580,62 +551,9 @@ export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
   onSelectStaffOperator,
   onRestorePrimaryAdmin,
 }) => {
-  const [usernameInput, setUsernameInput] = useState('');
-  const [pinInput, setPinInput] = useState('');
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isVerifying, setIsVerifying] = useState(false);
-
   if (!isOpen) return null;
 
   const activeStaffList = staffUsers.filter((u) => u.active);
-
-  const handleStaffLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-
-    const normalizedUser = usernameInput.trim().toLowerCase();
-    const cleanPin = pinInput.trim();
-    if (!normalizedUser || !cleanPin) {
-      setErrorMsg('Ingresa el usuario/correo y su contraseña o PIN.');
-      return;
-    }
-
-    const matched = activeStaffList.find(
-      (u) => u.usernameOrEmail.trim().toLowerCase() === normalizedUser
-    );
-    if (!matched) {
-      setErrorMsg('Usuario no encontrado o suspendido.');
-      return;
-    }
-
-    setIsVerifying(true);
-    try {
-      const ok = await verifyPinHash(cleanPin, matched.pinSalt, matched.pinHash);
-      if (!ok) {
-        setErrorMsg('Contraseña o PIN incorrecto.');
-        return;
-      }
-      onSelectStaffOperator(matched);
-      onClose();
-    } finally {
-      setIsVerifying(false);
-    }
-  };
-
-  const handleRestoreAdmin = async () => {
-    setErrorMsg(null);
-    setIsVerifying(true);
-    try {
-      await onRestorePrimaryAdmin();
-      onClose();
-    } catch {
-      setErrorMsg(
-        'Se requiere confirmar con tu cuenta de Google para volver al modo Administrador Principal.'
-      );
-    } finally {
-      setIsVerifying(false);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
@@ -648,10 +566,10 @@ export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div>
             <h3 id="switch-operator-title" className="text-sm font-bold text-slate-900">
-              Cambiar Operador / Acceso por Sede
+              Previsualizar Vista de Encargado
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Activo: <strong>{activeOperator.fullName}</strong> ({ROLE_LABELS[activeOperator.role]}
+              Vista actual: <strong>{activeOperator.fullName}</strong> ({ROLE_LABELS[activeOperator.role]}
               {activeOperator.role !== 'ADMINISTRADOR' && activeOperator.assignedBranch
                 ? ` · ${BRANCH_LABELS[activeOperator.assignedBranch]}`
                 : ' · Todas las Sedes'}
@@ -669,105 +587,72 @@ export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4">
-          {activeStaffList.length > 0 && (
-            <div>
-              <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
-                Seleccionar usuario registrado (ingresa su PIN abajo):
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {activeStaffList.map((stu) => {
-                  const branchTag =
-                    stu.role === 'ADMINISTRADOR'
-                      ? 'Todas'
-                      : BRANCH_SHORT_LABELS[sanitizeBranchId(stu.assignedBranch)];
-                  return (
-                    <button
-                      key={stu.id}
-                      type="button"
-                      onClick={() => {
-                        setUsernameInput(stu.usernameOrEmail);
-                        setErrorMsg(null);
-                      }}
-                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors cursor-pointer ${
-                        usernameInput.trim().toLowerCase() ===
-                        stu.usernameOrEmail.trim().toLowerCase()
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+          <p className="text-xs text-slate-600">
+            Como Administrador, puedes previsualizar al instante cómo ve el sistema cada encargado en su sede asignada.
+          </p>
+
+          {activeStaffList.length === 0 ? (
+            <div className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 text-center">
+              No hay encargados activos creados todavía.
+            </div>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {activeStaffList.map((stu) => {
+                const safeBranch = sanitizeBranchId(stu.assignedBranch);
+                const isSelected = !activeOperator.isPrimaryOwner && activeOperator.id === stu.id;
+                return (
+                  <button
+                    key={stu.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectStaffOperator(stu);
+                      onClose();
+                    }}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">{stu.fullName}</div>
+                      <div
+                        className={`text-[11px] truncate ${
+                          isSelected ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        {stu.loginAlias || stu.usernameOrEmail} ·{' '}
+                        {stu.role === 'EDITOR' ? 'Editor' : 'Solo Vista'}
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-bold rounded border shrink-0 ${
+                        isSelected
+                          ? 'bg-white/15 text-white border-white/25'
+                          : getBranchBadgeClasses(safeBranch)
                       }`}
                     >
-                      {stu.fullName} ·{' '}
-                      {stu.role === 'EDITOR'
-                        ? 'Editor'
-                        : stu.role === 'SOLO_VISTA'
-                        ? 'Vista'
-                        : 'Admin'}{' '}
-                      ({branchTag})
-                    </button>
-                  );
-                })}
-              </div>
+                      <MapPin className="w-2.5 h-2.5 inline mr-1" />
+                      {BRANCH_SHORT_LABELS[safeBranch]}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          <form onSubmit={handleStaffLogin} className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Correo o Usuario
-              </label>
-              <input
-                type="text"
-                required
-                value={usernameInput}
-                onChange={(e) => setUsernameInput(e.target.value)}
-                placeholder="Ej. caja1 o correo@club.pe"
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Contraseña / PIN
-              </label>
-              <input
-                type="password"
-                required
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="••••"
-                className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
-              />
-            </div>
-
-            {errorMsg && (
-              <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                {errorMsg}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isVerifying}
-              className="w-full py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer"
-            >
-              {isVerifying ? 'Verificando...' : 'Ingresar como Operador'}
-            </button>
-          </form>
-
           {!activeOperator.isPrimaryOwner && (
-            <div className="pt-3 border-t border-slate-200 space-y-2">
-              <p className="text-[11px] text-slate-500">
-                Para volver al modo <strong>Administrador Principal</strong> ({primaryOwnerEmail}), valida tu cuenta de Google:
-              </p>
-              <button
-                type="button"
-                disabled={isVerifying}
-                onClick={() => void handleRestoreAdmin()}
-                className="w-full inline-flex items-center justify-center gap-2 py-2 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                Volver a Administrador Principal (Google)
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onRestorePrimaryAdmin();
+                onClose();
+              }}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-xs font-semibold text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              Volver a Administrador ({primaryOwnerEmail})
+            </button>
           )}
         </div>
       </div>

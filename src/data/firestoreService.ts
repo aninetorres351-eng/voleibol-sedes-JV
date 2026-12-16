@@ -25,6 +25,7 @@ import type {
   MonthIndex,
   MovementRecord,
   PaymentMethod,
+  StaffMemberLink,
   StaffUserRecord,
   StudentPaymentRow,
   UserRole,
@@ -108,6 +109,61 @@ export function buildScopeKey(modality: Modality, year: number): string {
   return `${modality}_${year}`;
 }
 
+export async function getStaffMembership(
+  authUid: string
+): Promise<StaffMemberLink | null> {
+  const path = `staffMembers/${authUid}`;
+  try {
+    const snap = await getDoc(doc(db, 'staffMembers', authUid));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const role = sanitizeUserRole(data.role);
+    return {
+      authUid: String(data.authUid ?? authUid),
+      ownerId: String(data.ownerId ?? ''),
+      staffId: String(data.staffId ?? authUid),
+      fullName: String(data.fullName ?? ''),
+      usernameOrEmail: String(data.usernameOrEmail ?? ''),
+      loginAlias: typeof data.loginAlias === 'string' ? data.loginAlias : undefined,
+      role,
+      assignedBranch:
+        role === 'ADMINISTRADOR' ? undefined : sanitizeBranchId(data.assignedBranch),
+      active: Boolean(data.active ?? false),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function getUserProfileReadOnly(uid: string): Promise<UserProfilePrefs> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        clubName:
+          typeof data.clubName === 'string' && data.clubName.length > 0
+            ? data.clubName
+            : 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO',
+        selectedYear:
+          typeof data.selectedYear === 'number' ? data.selectedYear : DEFAULT_YEAR,
+        selectedModality:
+          data.selectedModality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+        selectedBranch: sanitizeBranchFilter(data.selectedBranch),
+      };
+    }
+    return {
+      clubName: 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO',
+      selectedYear: DEFAULT_YEAR,
+      selectedModality: DEFAULT_MODALITY,
+      selectedBranch: DEFAULT_BRANCH,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function ensureUserProfile(uid: string): Promise<UserProfilePrefs> {
   const path = `users/${uid}`;
   const ref = doc(db, 'users', uid);
@@ -187,23 +243,44 @@ export function subscribeUserCollections(
   const movementsPath = `users/${uid}/movements`;
   const staffPath = `users/${uid}/staffUsers`;
 
-  const studentsQ = query(
-    collection(db, 'users', uid, 'students'),
-    where('ownerId', '==', uid),
-    limit(2000)
-  );
+  const studentsQ = lockedBranch
+    ? query(
+        collection(db, 'users', uid, 'students'),
+        where('ownerId', '==', uid),
+        where('branch', '==', lockedBranch),
+        limit(2000)
+      )
+    : query(
+        collection(db, 'users', uid, 'students'),
+        where('ownerId', '==', uid),
+        limit(2000)
+      );
 
-  const expensesQ = query(
-    collection(db, 'users', uid, 'expenses'),
-    where('ownerId', '==', uid),
-    limit(1200)
-  );
+  const expensesQ = lockedBranch
+    ? query(
+        collection(db, 'users', uid, 'expenses'),
+        where('ownerId', '==', uid),
+        where('branch', '==', lockedBranch),
+        limit(1200)
+      )
+    : query(
+        collection(db, 'users', uid, 'expenses'),
+        where('ownerId', '==', uid),
+        limit(1200)
+      );
 
-  const movementsQ = query(
-    collection(db, 'users', uid, 'movements'),
-    where('ownerId', '==', uid),
-    limit(2000)
-  );
+  const movementsQ = lockedBranch
+    ? query(
+        collection(db, 'users', uid, 'movements'),
+        where('ownerId', '==', uid),
+        where('branch', '==', lockedBranch),
+        limit(2000)
+      )
+    : query(
+        collection(db, 'users', uid, 'movements'),
+        where('ownerId', '==', uid),
+        limit(2000)
+      );
 
   const staffQ = query(
     collection(db, 'users', uid, 'staffUsers'),
@@ -321,15 +398,18 @@ export function subscribeUserCollections(
             return {
               id: d.id,
               ownerId: String(data.ownerId ?? uid),
+              authUid: typeof data.authUid === 'string' ? data.authUid : undefined,
               fullName: String(data.fullName ?? ''),
               usernameOrEmail: String(data.usernameOrEmail ?? ''),
+              loginAlias:
+                typeof data.loginAlias === 'string' ? data.loginAlias : undefined,
               role,
               assignedBranch:
                 role === 'ADMINISTRADOR'
                   ? undefined
                   : sanitizeBranchId(data.assignedBranch),
-              pinSalt: String(data.pinSalt ?? ''),
-              pinHash: String(data.pinHash ?? ''),
+              pinSalt: typeof data.pinSalt === 'string' ? data.pinSalt : undefined,
+              pinHash: typeof data.pinHash === 'string' ? data.pinHash : undefined,
               active: Boolean(data.active ?? true),
             };
           });
@@ -773,27 +853,61 @@ export async function createStaffUserDoc(
   const path = `users/${uid}/staffUsers/${staff.id}`;
   const cleanName = staff.fullName.trim().slice(0, 120);
   const cleanUsername = staff.usernameOrEmail.trim().slice(0, 120);
-  if (!cleanName || !cleanUsername || !staff.pinSalt || !staff.pinHash) return;
+  const cleanAlias = (staff.loginAlias ?? cleanUsername).trim().slice(0, 120);
+  if (!cleanName || !cleanUsername) return;
+  if (!staff.authUid && (!staff.pinSalt || !staff.pinHash)) return;
 
   const cleanRole = sanitizeUserRole(staff.role);
-  const payload: Record<string, unknown> = {
+  const safeBranch =
+    cleanRole === 'ADMINISTRADOR' ? undefined : sanitizeBranchId(staff.assignedBranch);
+
+  const staffPayload: Record<string, unknown> = {
     ownerId: uid,
     fullName: cleanName,
     usernameOrEmail: cleanUsername,
+    loginAlias: cleanAlias,
     role: cleanRole,
-    pinSalt: staff.pinSalt.slice(0, 64),
-    pinHash: staff.pinHash.slice(0, 128),
     active: Boolean(staff.active),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
-  if (cleanRole !== 'ADMINISTRADOR') {
-    payload.assignedBranch = sanitizeBranchId(staff.assignedBranch);
+  if (staff.authUid) {
+    staffPayload.authUid = staff.authUid.trim().slice(0, 128);
+  }
+  if (safeBranch) {
+    staffPayload.assignedBranch = safeBranch;
+  }
+  if (staff.pinSalt && staff.pinHash) {
+    staffPayload.pinSalt = staff.pinSalt.slice(0, 64);
+    staffPayload.pinHash = staff.pinHash.slice(0, 128);
   }
 
   try {
-    await setDoc(doc(db, 'users', uid, 'staffUsers', staff.id), payload);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'users', uid, 'staffUsers', staff.id), staffPayload);
+
+    if (staff.authUid) {
+      const authUid = staff.authUid.trim().slice(0, 128);
+      const memberPayload: Record<string, unknown> = {
+        authUid,
+        ownerId: uid,
+        staffId: staff.id,
+        fullName: cleanName,
+        usernameOrEmail: cleanUsername,
+        loginAlias: cleanAlias,
+        role: cleanRole,
+        active: Boolean(staff.active),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (safeBranch) {
+        memberPayload.assignedBranch = safeBranch;
+      }
+      batch.set(doc(db, 'staffMembers', authUid), memberPayload);
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -803,8 +917,10 @@ export async function updateStaffUserDoc(
   uid: string,
   staffId: string,
   patch: {
+    authUid?: string;
     fullName?: string;
     usernameOrEmail?: string;
+    loginAlias?: string;
     role?: UserRole;
     assignedBranch?: BranchId;
     pinSalt?: string;
@@ -814,46 +930,77 @@ export async function updateStaffUserDoc(
 ): Promise<void> {
   const path = `users/${uid}/staffUsers/${staffId}`;
   try {
-    const payload: Record<string, unknown> = {
+    const staffPayload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
     };
+    const memberPayload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+
     if (patch.fullName !== undefined) {
       const clean = patch.fullName.trim().slice(0, 120);
       if (!clean) return;
-      payload.fullName = clean;
+      staffPayload.fullName = clean;
+      memberPayload.fullName = clean;
     }
     if (patch.usernameOrEmail !== undefined) {
       const clean = patch.usernameOrEmail.trim().slice(0, 120);
       if (!clean) return;
-      payload.usernameOrEmail = clean;
+      staffPayload.usernameOrEmail = clean;
+      memberPayload.usernameOrEmail = clean;
+    }
+    if (patch.loginAlias !== undefined) {
+      const clean = patch.loginAlias.trim().slice(0, 120);
+      staffPayload.loginAlias = clean;
+      memberPayload.loginAlias = clean;
     }
     if (patch.role !== undefined) {
       const cleanRole = sanitizeUserRole(patch.role);
-      payload.role = cleanRole;
+      staffPayload.role = cleanRole;
+      memberPayload.role = cleanRole;
       if (cleanRole !== 'ADMINISTRADOR' && patch.assignedBranch === undefined) {
-        payload.assignedBranch = DEFAULT_BRANCH;
+        staffPayload.assignedBranch = DEFAULT_BRANCH;
+        memberPayload.assignedBranch = DEFAULT_BRANCH;
       }
     }
     if (patch.assignedBranch !== undefined) {
-      payload.assignedBranch = sanitizeBranchId(patch.assignedBranch);
+      const cleanBranch = sanitizeBranchId(patch.assignedBranch);
+      staffPayload.assignedBranch = cleanBranch;
+      memberPayload.assignedBranch = cleanBranch;
     }
     if (patch.pinSalt !== undefined && patch.pinHash !== undefined) {
-      payload.pinSalt = patch.pinSalt.slice(0, 64);
-      payload.pinHash = patch.pinHash.slice(0, 128);
+      staffPayload.pinSalt = patch.pinSalt.slice(0, 64);
+      staffPayload.pinHash = patch.pinHash.slice(0, 128);
     }
     if (patch.active !== undefined) {
-      payload.active = Boolean(patch.active);
+      staffPayload.active = Boolean(patch.active);
+      memberPayload.active = Boolean(patch.active);
     }
-    await updateDoc(doc(db, 'users', uid, 'staffUsers', staffId), payload);
+
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid, 'staffUsers', staffId), staffPayload);
+    if (patch.authUid) {
+      batch.update(doc(db, 'staffMembers', patch.authUid), memberPayload);
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteStaffUserDoc(uid: string, staffId: string): Promise<void> {
+export async function deleteStaffUserDoc(
+  uid: string,
+  staffId: string,
+  authUid?: string
+): Promise<void> {
   const path = `users/${uid}/staffUsers/${staffId}`;
   try {
-    await deleteDoc(doc(db, 'users', uid, 'staffUsers', staffId));
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'users', uid, 'staffUsers', staffId));
+    if (authUid) {
+      batch.delete(doc(db, 'staffMembers', authUid));
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

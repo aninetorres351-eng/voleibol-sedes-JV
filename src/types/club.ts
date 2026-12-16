@@ -17,12 +17,26 @@ export type UserRole = 'ADMINISTRADOR' | 'EDITOR' | 'SOLO_VISTA';
 export interface StaffUserRecord {
   id: string;
   ownerId?: string;
+  authUid?: string;
   fullName: string;
   usernameOrEmail: string;
+  loginAlias?: string;
   role: UserRole;
   assignedBranch?: BranchId;
-  pinSalt: string;
-  pinHash: string;
+  pinSalt?: string;
+  pinHash?: string;
+  active: boolean;
+}
+
+export interface StaffMemberLink {
+  authUid: string;
+  ownerId: string;
+  staffId: string;
+  fullName: string;
+  usernameOrEmail: string;
+  loginAlias?: string;
+  role: UserRole;
+  assignedBranch?: BranchId;
   active: boolean;
 }
 

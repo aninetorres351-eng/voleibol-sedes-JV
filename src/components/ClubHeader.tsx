@@ -57,6 +57,7 @@ interface ClubHeaderProps {
   cloudStatus: CloudSyncStatus;
   userEmail: string | null;
   activeOperator: ActiveOperatorInfo;
+  canSwitchOperator?: boolean;
   onOpenUsersManagement: () => void;
   onOpenSwitchOperator: () => void;
   onSignOut: () => void;
@@ -83,6 +84,7 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
   cloudStatus,
   userEmail,
   activeOperator,
+  canSwitchOperator = false,
   onOpenUsersManagement,
   onOpenSwitchOperator,
   onSignOut,
@@ -223,25 +225,40 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
 
         {/* Right Controls: Operator Role, Users & Permissions, Year Selector, Backup Menu, Export Excel */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={onOpenSwitchOperator}
-            title="Cambiar operador activo o verificar rol"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${getRoleBadgeClasses(
-              activeOperator.role
-            )}`}
-          >
-            <UserCheck className="w-3.5 h-3.5 shrink-0" />
-            <span className="max-w-[130px] truncate">{activeOperator.fullName}</span>
-            <span className="opacity-70">·</span>
-            <span>
-              {activeOperator.role === 'ADMINISTRADOR'
-                ? 'Admin'
-                : activeOperator.role === 'EDITOR'
-                ? 'Editor'
-                : 'Solo Vista'}
-            </span>
-          </button>
+          {canSwitchOperator ? (
+            <button
+              type="button"
+              onClick={onOpenSwitchOperator}
+              title="Previsualizar vista de encargado o volver a Administrador"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${getRoleBadgeClasses(
+                activeOperator.role
+              )}`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="max-w-[130px] truncate">{activeOperator.fullName}</span>
+              <span className="opacity-70">·</span>
+              <span>
+                {activeOperator.role === 'ADMINISTRADOR'
+                  ? 'Admin'
+                  : activeOperator.role === 'EDITOR'
+                  ? 'Editor'
+                  : 'Solo Vista'}
+              </span>
+            </button>
+          ) : (
+            <div
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap shrink-0 ${getRoleBadgeClasses(
+                activeOperator.role
+              )}`}
+            >
+              <UserCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="max-w-[130px] truncate">{activeOperator.fullName}</span>
+              <span className="opacity-70">·</span>
+              <span>
+                {activeOperator.role === 'EDITOR' ? 'Editor' : 'Solo Vista'}
+              </span>
+            </div>
+          )}
 
           {isAdmin && (
             <button
@@ -295,17 +312,19 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenSwitchOperator();
-                    }}
-                    className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <Shield className="w-3.5 h-3.5 text-blue-700" />
-                    Cambiar Operador / Rol
-                  </button>
+                  {canSwitchOperator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenSwitchOperator();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Shield className="w-3.5 h-3.5 text-blue-700" />
+                      Previsualizar Vista de Encargado
+                    </button>
+                  )}
                   {isAdmin && (
                     <>
                       <button
@@ -351,7 +370,7 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
                     className="w-full px-3.5 py-2 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5 text-slate-500" />
-                    Cerrar sesión Google
+                    Cerrar sesión
                   </button>
                 </div>
               </>
