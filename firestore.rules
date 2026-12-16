@@ -12,6 +12,14 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailDocId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 160
+        && !id.matches('.*/.*')
+        && id.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -24,10 +32,17 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isPrimaryAdmin() {
+    function hasVerifiedEmail() {
       return isSignedInAny()
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'ltorresvargas41@gmail.com';
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 160;
+    }
+
+    function isPrimaryAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'ltorresvargas41@gmail.com';
     }
 
     function isWorkspaceOwner(userId) {
@@ -53,8 +68,29 @@ service cloud.firestore {
       return get(staffMemberDocPath()).data.assignedBranch;
     }
 
+    function staffEmailDocPath() {
+      return /databases/$(database)/documents/staffEmails/$(request.auth.token.email.lower());
+    }
+
+    function hasActiveAdminByEmail(userId) {
+      return hasVerifiedEmail()
+        && exists(staffEmailDocPath())
+        && get(staffEmailDocPath()).data.ownerId == userId
+        && get(staffEmailDocPath()).data.active == true
+        && get(staffEmailDocPath()).data.role == 'ADMINISTRADOR';
+    }
+
+    function isSecondaryAdmin(userId) {
+      return (hasActiveStaffMembership(userId) && staffRole() == 'ADMINISTRADOR')
+        || hasActiveAdminByEmail(userId);
+    }
+
+    function isAnyWorkspaceAdmin(userId) {
+      return isWorkspaceOwner(userId) || isSecondaryAdmin(userId);
+    }
+
     function canReadBranchData(userId, branch) {
-      return isWorkspaceOwner(userId) || (
+      return isAnyWorkspaceAdmin(userId) || (
         hasActiveStaffMembership(userId)
         && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
         && branch == staffBranch()
@@ -62,7 +98,7 @@ service cloud.firestore {
     }
 
     function canEditBranchData(userId, branch) {
-      return isWorkspaceOwner(userId) || (
+      return isAnyWorkspaceAdmin(userId) || (
         hasActiveStaffMembership(userId)
         && staffRole() == 'EDITOR'
         && branch == staffBranch()
@@ -270,7 +306,7 @@ service cloud.firestore {
         && (!('assignedBranch' in data) || isValidBranch(data.assignedBranch))
         && (!('pinSalt' in data) || (data.pinSalt is string && data.pinSalt.size() >= 8 && data.pinSalt.size() <= 64))
         && (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() >= 32 && data.pinHash.size() <= 128))
-        && (('authUid' in data) || ('pinSalt' in data && 'pinHash' in data))
+        && (('authUid' in data) || ('pinSalt' in data && 'pinHash' in data) || (data.role == 'ADMINISTRADOR' && isValidEmailDocId(data.usernameOrEmail)))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -307,6 +343,34 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidStaffEmailLink(data, emailKey) {
+      return data.keys().hasAll([
+          'email', 'ownerId', 'staffId', 'fullName', 'role', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'ownerId', 'staffId', 'authUid', 'fullName', 'loginAlias',
+          'role', 'assignedBranch', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.email is string
+        && data.email == emailKey
+        && isValidEmailDocId(data.email)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.staffId is string
+        && isValidId(data.staffId)
+        && (!('authUid' in data) || isValidId(data.authUid))
+        && data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 120
+        && (!('loginAlias' in data) || (data.loginAlias is string && data.loginAlias.size() <= 120))
+        && isValidStaffRole(data.role)
+        && (!('assignedBranch' in data) || isValidBranch(data.assignedBranch))
+        && (data.role == 'ADMINISTRADOR' || ('assignedBranch' in data && isValidBranch(data.assignedBranch)))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidEvidenceRecord(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'branch', 'movementId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'
@@ -334,21 +398,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Staff auth-uid directory: each staff member can only read their own link; only Primary Admin can manage
+    // Staff auth-uid directory: each user can read only their own link; Admins can manage non-primary staff
     match /staffMembers/{authUid} {
       allow get: if isValidId(authUid)
         && isSignedInAny()
-        && (request.auth.uid == authUid || isPrimaryAdmin());
+        && (
+          request.auth.uid == authUid
+          || isPrimaryAdmin()
+          || (resource != null && isAnyWorkspaceAdmin(existing().ownerId))
+        );
       allow list: if false;
       allow create: if isValidId(authUid)
         && isValidStaffMemberLink(incoming(), authUid)
-        && isWorkspaceOwner(incoming().ownerId)
+        && incoming().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
+        && isAnyWorkspaceAdmin(incoming().ownerId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && parentUserExists(incoming().ownerId);
       allow update: if isValidId(authUid)
         && isValidStaffMemberLink(incoming(), authUid)
-        && isWorkspaceOwner(existing().ownerId)
+        && existing().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
+        && incoming().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
+        && isAnyWorkspaceAdmin(existing().ownerId)
         && incoming().ownerId == existing().ownerId
         && incoming().authUid == existing().authUid
         && incoming().staffId == existing().staffId
@@ -358,12 +429,47 @@ service cloud.firestore {
           'fullName', 'usernameOrEmail', 'loginAlias', 'role', 'assignedBranch', 'active', 'updatedAt'
         ]);
       allow delete: if isValidId(authUid)
-        && isWorkspaceOwner(existing().ownerId);
+        && existing().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
+        && isAnyWorkspaceAdmin(existing().ownerId);
+    }
+
+    // Email directory for secondary Administrators signing in with Google (or credential accounts)
+    match /staffEmails/{emailKey} {
+      allow get: if isValidEmailDocId(emailKey)
+        && isSignedInAny()
+        && (
+          (hasVerifiedEmail() && request.auth.token.email.lower() == emailKey)
+          || isPrimaryAdmin()
+          || (resource != null && isAnyWorkspaceAdmin(existing().ownerId))
+        );
+      allow list: if false;
+      allow create: if isValidEmailDocId(emailKey)
+        && emailKey != 'ltorresvargas41@gmail.com'
+        && isValidStaffEmailLink(incoming(), emailKey)
+        && isAnyWorkspaceAdmin(incoming().ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && parentUserExists(incoming().ownerId);
+      allow update: if isValidEmailDocId(emailKey)
+        && emailKey != 'ltorresvargas41@gmail.com'
+        && isValidStaffEmailLink(incoming(), emailKey)
+        && isAnyWorkspaceAdmin(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().email == existing().email
+        && incoming().staffId == existing().staffId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'authUid', 'fullName', 'loginAlias', 'role', 'assignedBranch', 'active', 'updatedAt'
+        ]);
+      allow delete: if isValidEmailDocId(emailKey)
+        && emailKey != 'ltorresvargas41@gmail.com'
+        && isAnyWorkspaceAdmin(existing().ownerId);
     }
 
     match /users/{userId} {
       allow get: if isValidId(userId)
-        && (isWorkspaceOwner(userId) || hasActiveStaffMembership(userId));
+        && (isAnyWorkspaceAdmin(userId) || hasActiveStaffMembership(userId));
       allow list: if false;
       allow create: if isValidId(userId)
         && isWorkspaceOwner(userId)
@@ -371,7 +477,7 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isWorkspaceOwner(userId)
+        && isAnyWorkspaceAdmin(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().ownerId == existing().ownerId
         && incoming().createdAt == existing().createdAt
@@ -388,7 +494,7 @@ service cloud.firestore {
           && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
           && (
-            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (isAnyWorkspaceAdmin(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
               && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
@@ -425,7 +531,7 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(studentId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && parentUserExists(userId);
       }
 
@@ -436,7 +542,7 @@ service cloud.firestore {
           && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
           && (
-            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (isAnyWorkspaceAdmin(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
               && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
@@ -473,7 +579,7 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(expenseId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && parentUserExists(userId);
       }
 
@@ -484,7 +590,7 @@ service cloud.firestore {
           && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
           && (
-            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (isAnyWorkspaceAdmin(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
               && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
@@ -501,7 +607,7 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(movementId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && isValidMovementRecord(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().type == existing().type
@@ -521,30 +627,33 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(movementId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && parentUserExists(userId);
       }
 
       match /staffUsers/{staffId} {
         allow get: if isValidId(userId)
           && isValidId(staffId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && parentUserExists(userId);
         allow list: if isValidId(userId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && existing().ownerId == userId;
         allow create: if isValidId(userId)
           && isValidId(staffId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && isValidStaffUserRecord(incoming(), userId)
+          && incoming().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
           && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && parentUserExists(userId);
         allow update: if isValidId(userId)
           && isValidId(staffId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && isValidStaffUserRecord(incoming(), userId)
+          && existing().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
+          && incoming().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
           && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
@@ -555,7 +664,8 @@ service cloud.firestore {
           && parentUserExists(userId);
         allow delete: if isValidId(userId)
           && isValidId(staffId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
+          && existing().usernameOrEmail.lower() != 'ltorresvargas41@gmail.com'
           && parentUserExists(userId);
       }
 
@@ -566,7 +676,7 @@ service cloud.firestore {
           && canReadBranchData(userId, existing().branch);
         allow list: if isValidId(userId)
           && (
-            (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
+            (isAnyWorkspaceAdmin(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
               && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
@@ -581,7 +691,7 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(userId)
           && isValidId(evidenceId)
-          && isWorkspaceOwner(userId)
+          && isAnyWorkspaceAdmin(userId)
           && parentUserExists(userId);
       }
     }

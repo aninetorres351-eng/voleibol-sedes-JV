@@ -47,6 +47,7 @@ import {
   ensureUserProfile,
   getStaffMembership,
   getUserProfileReadOnly,
+  resolveStaffMembershipForUser,
   restoreBackupToFirestore,
   subscribeUserCollections,
   updateExpenseDoc,
@@ -64,7 +65,11 @@ import {
   sanitizeBranchFilter,
   sanitizeBranchId,
 } from './utils/branches';
-import { isPrimaryAdminUser } from './utils/authHelpers';
+import {
+  ADMIN_EMAIL,
+  isPrimaryAdminUser,
+  STAFF_EMAIL_DOMAIN,
+} from './utils/authHelpers';
 import { createEmptyMonthLedger } from './utils/calculations';
 import {
   formatDateLabel,
@@ -94,6 +99,7 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(null);
   const [staffMembership, setStaffMembership] = useState<StaffMemberLink | null>(null);
+  const [membershipSource, setMembershipSource] = useState<'member' | 'email' | null>(null);
   const [profileReady, setProfileReady] = useState(false);
 
   const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_YEAR);
@@ -152,6 +158,7 @@ export default function App() {
         setProfileReady(false);
         setWorkspaceOwnerId(null);
         setStaffMembership(null);
+        setMembershipSource(null);
         setStudentDocs([]);
         setExpenseDocs([]);
         setMovementDocs([]);
@@ -184,6 +191,7 @@ export default function App() {
 
     if (isPrimaryAdminUser(user)) {
       setStaffMembership(null);
+      setMembershipSource(null);
       setWorkspaceOwnerId(user.uid);
       setAuthError(null);
 
@@ -201,13 +209,8 @@ export default function App() {
             setCloudStatus('error');
           }
         });
-    } else if (user.providerData.some((p) => p.providerId === 'google.com')) {
-      setAuthError(
-        'El botón de Google es exclusivo para el Administrador (ltorresvargas41@gmail.com). Si eres encargado de sede, ingresa con tu usuario y contraseña.'
-      );
-      void signOut(auth);
     } else {
-      // Branch manager signed in with Email/Password
+      const isGoogleSignIn = user.providerData.some((p) => p.providerId === 'google.com');
       setActiveStaffId(null);
       try {
         window.sessionStorage.removeItem(ACTIVE_STAFF_SESSION_KEY);
@@ -215,33 +218,48 @@ export default function App() {
         // ignore
       }
 
-      getStaffMembership(user.uid)
-        .then(async (membership) => {
+      Promise.all([getStaffMembership(user.uid), resolveStaffMembershipForUser(user)])
+        .then(async ([byUid, resolved]) => {
           if (cancelled) return;
-          if (!membership || !membership.active || !membership.ownerId) {
+          if (!resolved || !resolved.active || !resolved.ownerId) {
             setAuthError(
-              'Tu cuenta de encargado no está activa o fue eliminada por el Administrador.'
+              isGoogleSignIn
+                ? `Esta cuenta de Google no está autorizada como Administrador. Usa la cuenta principal (${ADMIN_EMAIL}) o solicita que registren tu correo con el rol "Administrador (Todas las Sedes)".`
+                : 'Tu cuenta de usuario no está activa o fue eliminada por el Administrador.'
+            );
+            await signOut(auth);
+            return;
+          }
+
+          if (isGoogleSignIn && resolved.role !== 'ADMINISTRADOR') {
+            setAuthError(
+              'El botón de Google es exclusivo para Administradores. Como encargado de sede, ingresa con tu usuario y contraseña.'
             );
             await signOut(auth);
             return;
           }
 
           setAuthError(null);
-          setStaffMembership(membership);
-          setWorkspaceOwnerId(membership.ownerId);
-          setSelectedBranch(sanitizeBranchId(membership.assignedBranch));
+          setStaffMembership(resolved);
+          setMembershipSource(byUid ? 'member' : 'email');
+          setWorkspaceOwnerId(resolved.ownerId);
 
-          const prefs = await getUserProfileReadOnly(membership.ownerId);
+          const prefs = await getUserProfileReadOnly(resolved.ownerId);
           if (cancelled) return;
           setSelectedYear(prefs.selectedYear || DEFAULT_YEAR);
           setSelectedModality(prefs.selectedModality || DEFAULT_MODALITY);
+          setSelectedBranch(
+            resolved.role === 'ADMINISTRADOR'
+              ? sanitizeBranchFilter(prefs.selectedBranch)
+              : sanitizeBranchId(resolved.assignedBranch)
+          );
           setActiveTab(0);
           setProfileReady(true);
         })
         .catch(() => {
           if (!cancelled) {
             setAuthError(
-              'No se pudo validar tu sede asignada. Intenta nuevamente.'
+              'No se pudo validar tu cuenta ni sede asignada. Intenta nuevamente.'
             );
             void signOut(auth);
           }
@@ -253,52 +271,80 @@ export default function App() {
     };
   }, [authReady, user]);
 
-  // Real-time revocation/role watch for logged-in branch managers
+  // Real-time revocation/role watch for logged-in staff & secondary administrators
   useEffect(() => {
-    if (!authReady || !user || isPrimaryGoogleSession || !profileReady) return;
+    if (!authReady || !user || isPrimaryGoogleSession || !profileReady || !membershipSource) {
+      return;
+    }
+    const isGoogleSignIn = user.providerData.some((p) => p.providerId === 'google.com');
+    const normalizedEmail = (user.email ?? '').trim().toLowerCase();
+    const watchRef =
+      membershipSource === 'email' && normalizedEmail
+        ? doc(db, 'staffEmails', normalizedEmail)
+        : doc(db, 'staffMembers', user.uid);
+
     const unsub = onSnapshot(
-      doc(db, 'staffMembers', user.uid),
+      watchRef,
       (snap) => {
         if (!snap.exists()) {
-          setAuthError('Tu cuenta de encargado fue eliminada por el Administrador.');
+          setAuthError('Tu cuenta fue eliminada por el Administrador.');
           void signOut(auth);
           return;
         }
         const data = snap.data();
         if (!data.active) {
-          setAuthError('Tu cuenta de encargado fue suspendida por el Administrador.');
+          setAuthError('Tu cuenta fue suspendida por el Administrador.');
           void signOut(auth);
           return;
         }
         const nextRole =
-          data.role === 'EDITOR' || data.role === 'SOLO_VISTA'
+          data.role === 'ADMINISTRADOR' ||
+          data.role === 'EDITOR' ||
+          data.role === 'SOLO_VISTA'
             ? data.role
             : 'SOLO_VISTA';
-        const nextBranch = sanitizeBranchId(data.assignedBranch);
+        if (isGoogleSignIn && nextRole !== 'ADMINISTRADOR') {
+          setAuthError(
+            'Tu rol fue cambiado a encargado de sede. Inicia sesión con tu usuario y contraseña.'
+          );
+          void signOut(auth);
+          return;
+        }
+        const nextBranch =
+          nextRole === 'ADMINISTRADOR' ? undefined : sanitizeBranchId(data.assignedBranch);
         setStaffMembership((prev) => ({
-          authUid: user.uid,
+          authUid: String(data.authUid ?? prev?.authUid ?? user.uid),
           ownerId: String(data.ownerId ?? prev?.ownerId ?? ''),
-          staffId: String(data.staffId ?? user.uid),
+          staffId: String(data.staffId ?? prev?.staffId ?? user.uid),
           fullName: String(data.fullName ?? prev?.fullName ?? ''),
-          usernameOrEmail: String(data.usernameOrEmail ?? prev?.usernameOrEmail ?? ''),
+          usernameOrEmail: String(
+            data.usernameOrEmail ?? data.email ?? prev?.usernameOrEmail ?? ''
+          ),
           loginAlias:
             typeof data.loginAlias === 'string' ? data.loginAlias : prev?.loginAlias,
           role: nextRole,
           assignedBranch: nextBranch,
           active: true,
         }));
-        setSelectedBranch(nextBranch);
+        if (nextBranch) {
+          setSelectedBranch(nextBranch);
+        }
       },
       () => {
         // Ignore transient permission errors during sign-out
       }
     );
     return unsub;
-  }, [authReady, user, isPrimaryGoogleSession, profileReady]);
+  }, [authReady, user, isPrimaryGoogleSession, profileReady, membershipSource]);
+
+  const isWorkspaceAdminAccount = Boolean(
+    isPrimaryGoogleSession ||
+      (staffMembership && staffMembership.active && staffMembership.role === 'ADMINISTRADOR')
+  );
 
   // Clear invalid/inactive activeStaffId (Admin preview mode) once staff list finishes loading
   useEffect(() => {
-    if (!isPrimaryGoogleSession || !staffUsersLoaded || !activeStaffId) return;
+    if (!isWorkspaceAdminAccount || !staffUsersLoaded || !activeStaffId) return;
     const found = staffUsers.find((s) => s.id === activeStaffId && s.active);
     if (!found) {
       setActiveStaffId(null);
@@ -308,24 +354,21 @@ export default function App() {
         // ignore
       }
     }
-  }, [isPrimaryGoogleSession, staffUsersLoaded, activeStaffId, staffUsers]);
+  }, [isWorkspaceAdminAccount, staffUsersLoaded, activeStaffId, staffUsers]);
 
   const activeOperator: ActiveOperatorInfo = useMemo(() => {
-    if (!isPrimaryGoogleSession && staffMembership) {
+    if (!isWorkspaceAdminAccount && staffMembership) {
       return {
-        id: staffMembership.authUid,
+        id: staffMembership.authUid || staffMembership.staffId,
         fullName: staffMembership.fullName,
         usernameOrEmail: staffMembership.loginAlias || staffMembership.usernameOrEmail,
         role: staffMembership.role,
-        assignedBranch:
-          staffMembership.role === 'ADMINISTRADOR'
-            ? undefined
-            : sanitizeBranchId(staffMembership.assignedBranch),
+        assignedBranch: sanitizeBranchId(staffMembership.assignedBranch),
         isPrimaryOwner: false,
       };
     }
 
-    if (isPrimaryGoogleSession && activeStaffId) {
+    if (isWorkspaceAdminAccount && activeStaffId) {
       const found = staffUsers.find((s) => s.id === activeStaffId && s.active);
       if (found) {
         return {
@@ -342,6 +385,16 @@ export default function App() {
       }
     }
 
+    if (!isPrimaryGoogleSession && staffMembership) {
+      return {
+        id: staffMembership.authUid || staffMembership.staffId,
+        fullName: staffMembership.fullName,
+        usernameOrEmail: staffMembership.loginAlias || staffMembership.usernameOrEmail,
+        role: 'ADMINISTRADOR',
+        isPrimaryOwner: false,
+      };
+    }
+
     return {
       id: user?.uid ?? 'admin',
       fullName: user?.displayName || user?.email || 'Administrador Principal',
@@ -349,34 +402,34 @@ export default function App() {
       role: 'ADMINISTRADOR',
       isPrimaryOwner: true,
     };
-  }, [isPrimaryGoogleSession, staffMembership, activeStaffId, staffUsers, user]);
+  }, [isWorkspaceAdminAccount, isPrimaryGoogleSession, staffMembership, activeStaffId, staffUsers, user]);
 
   const pendingStaffResolve = Boolean(
-    (isPrimaryGoogleSession && activeStaffId && !staffUsersLoaded) ||
+    (isWorkspaceAdminAccount && activeStaffId && !staffUsersLoaded) ||
       (!isPrimaryGoogleSession && !staffMembership)
   );
 
   const isAdmin =
-    isPrimaryGoogleSession &&
+    isWorkspaceAdminAccount &&
     !pendingStaffResolve &&
     activeOperator.role === 'ADMINISTRADOR';
   const canEdit = !pendingStaffResolve && activeOperator.role !== 'SOLO_VISTA';
   const lockedBranch: BranchId | null = useMemo(() => {
     if (pendingStaffResolve) return null;
-    if (isPrimaryGoogleSession && activeOperator.role === 'ADMINISTRADOR') {
+    if (isWorkspaceAdminAccount && activeOperator.role === 'ADMINISTRADOR') {
       return null;
     }
     return sanitizeBranchId(activeOperator.assignedBranch);
   }, [
     pendingStaffResolve,
-    isPrimaryGoogleSession,
+    isWorkspaceAdminAccount,
     activeOperator.role,
     activeOperator.assignedBranch,
   ]);
 
   const effectiveBranchFilter: BranchFilter = lockedBranch ?? selectedBranch;
 
-  // Real-time Firestore subscriptions (strictly gated on branch lock for non-primary-admin users)
+  // Real-time Firestore subscriptions (strictly gated on branch lock for non-admin users)
   useEffect(() => {
     if (
       !authReady ||
@@ -384,7 +437,7 @@ export default function App() {
       !user ||
       !workspaceOwnerId ||
       pendingStaffResolve ||
-      (!isPrimaryGoogleSession && !lockedBranch)
+      (!isWorkspaceAdminAccount && !lockedBranch)
     ) {
       return;
     }
@@ -401,7 +454,7 @@ export default function App() {
       (movements) => {
         setMovementDocs(movements);
       },
-      isPrimaryGoogleSession
+      isWorkspaceAdminAccount
         ? (staff) => {
             setStaffUsers(staff);
             setStaffUsersLoaded(true);
@@ -417,13 +470,13 @@ export default function App() {
     workspaceOwnerId,
     lockedBranch,
     pendingStaffResolve,
-    isPrimaryGoogleSession,
+    isWorkspaceAdminAccount,
   ]);
 
-  // Automatic cleanup of legacy December 2026 test entries in Sede San Miguel when primary Admin opens the app
+  // Automatic cleanup of legacy December 2026 test entries in Sede San Miguel when Admin opens the app
   useEffect(() => {
     if (
-      !isPrimaryGoogleSession ||
+      !isWorkspaceAdminAccount ||
       !profileReady ||
       !workspaceOwnerId ||
       lockedBranch !== null ||
@@ -477,7 +530,7 @@ export default function App() {
         dec2026CleanupRunningRef.current = false;
       });
   }, [
-    isPrimaryGoogleSession,
+    isWorkspaceAdminAccount,
     profileReady,
     workspaceOwnerId,
     lockedBranch,
@@ -489,7 +542,7 @@ export default function App() {
 
   const selectStaffOperator = useCallback(
     (staff: StaffUserRecord) => {
-      if (!isPrimaryGoogleSession) return;
+      if (!isWorkspaceAdminAccount) return;
       setStudentDocs([]);
       setExpenseDocs([]);
       setMovementDocs([]);
@@ -509,11 +562,11 @@ export default function App() {
           : getBranchLabel(staff.assignedBranch);
       showToast(`Vista previa activa: ${staff.fullName} (${branchDesc})`);
     },
-    [isPrimaryGoogleSession, showToast]
+    [isWorkspaceAdminAccount, showToast]
   );
 
   const restorePrimaryAdmin = useCallback(() => {
-    if (!isPrimaryGoogleSession) return;
+    if (!isWorkspaceAdminAccount) return;
     setPreviewEvidenceMovement(null);
     setActiveStaffId(null);
     try {
@@ -521,8 +574,8 @@ export default function App() {
     } catch {
       // ignore
     }
-    showToast('Vista restaurada a Administrador Principal');
-  }, [isPrimaryGoogleSession, showToast]);
+    showToast('Vista restaurada a Administrador');
+  }, [isWorkspaceAdminAccount, showToast]);
 
   const runCloudWrite = useCallback(async (task: () => Promise<void>) => {
     pendingWritesRef.current += 1;
@@ -582,7 +635,7 @@ export default function App() {
     setSelectedYear(newYear);
     // Always select ENERO (0) when changing year
     setActiveTab(0);
-    if (workspaceOwnerId && isPrimaryGoogleSession && isAdmin) {
+    if (workspaceOwnerId && isAdmin) {
       void runCloudWrite(() =>
         updateUserProfilePreferences(workspaceOwnerId, { selectedYear: newYear })
       );
@@ -591,7 +644,7 @@ export default function App() {
 
   const handleModalityChange = (newModality: Modality) => {
     setSelectedModality(newModality);
-    if (workspaceOwnerId && isPrimaryGoogleSession && isAdmin) {
+    if (workspaceOwnerId && isAdmin) {
       void runCloudWrite(() =>
         updateUserProfilePreferences(workspaceOwnerId, { selectedModality: newModality })
       );
@@ -602,11 +655,9 @@ export default function App() {
     if (!isAdmin || !workspaceOwnerId) return;
     const safe = sanitizeBranchFilter(newBranch);
     setSelectedBranch(safe);
-    if (isPrimaryGoogleSession) {
-      void runCloudWrite(() =>
-        updateUserProfilePreferences(workspaceOwnerId, { selectedBranch: safe })
-      );
-    }
+    void runCloudWrite(() =>
+      updateUserProfilePreferences(workspaceOwnerId, { selectedBranch: safe })
+    );
   };
 
   const handleLogoChange = (dataUrl: string | null) => {
@@ -785,7 +836,7 @@ export default function App() {
 
     if (todayYear !== selectedYear) {
       setSelectedYear(todayYear);
-      if (workspaceOwnerId && isPrimaryGoogleSession && isAdmin) {
+      if (workspaceOwnerId && isAdmin) {
         void runCloudWrite(() =>
           updateUserProfilePreferences(workspaceOwnerId, { selectedYear: todayYear })
         );
@@ -793,7 +844,7 @@ export default function App() {
     }
     setActiveTab(todayMonth);
     setJumpToTodaySignal((c) => c + 1);
-  }, [isAdmin, isPrimaryGoogleSession, runCloudWrite, selectedYear, workspaceOwnerId]);
+  }, [isAdmin, runCloudWrite, selectedYear, workspaceOwnerId]);
 
   const handleSaveQuickPayment = useCallback(
     ({
@@ -877,7 +928,7 @@ export default function App() {
 
       if (selectedYear !== targetYear) {
         setSelectedYear(targetYear);
-        if (isPrimaryGoogleSession && isAdmin) {
+        if (isAdmin) {
           void runCloudWrite(() =>
             updateUserProfilePreferences(workspaceOwnerId, { selectedYear: targetYear })
           );
@@ -912,7 +963,6 @@ export default function App() {
       activeTab,
       canEdit,
       isAdmin,
-      isPrimaryGoogleSession,
       lockedBranch,
       modalities,
       recordMovement,
@@ -1007,12 +1057,12 @@ export default function App() {
         cloudStatus={cloudStatus}
         userEmail={isPrimaryGoogleSession ? user.email : activeOperator.usernameOrEmail}
         activeOperator={activeOperator}
-        canSwitchOperator={isPrimaryGoogleSession}
+        canSwitchOperator={isWorkspaceAdminAccount}
         onOpenUsersManagement={() => {
-          if (isPrimaryGoogleSession && isAdmin) setUsersModalOpen(true);
+          if (isAdmin) setUsersModalOpen(true);
         }}
         onOpenSwitchOperator={() => {
-          if (isPrimaryGoogleSession) setSwitchOperatorModalOpen(true);
+          if (isWorkspaceAdminAccount) setSwitchOperatorModalOpen(true);
         }}
         onSignOut={() => void signOut(auth)}
       />
@@ -1140,7 +1190,7 @@ export default function App() {
               }
               if (selectedYear !== targetYear) {
                 setSelectedYear(targetYear);
-                if (isPrimaryGoogleSession && isAdmin) {
+                if (isAdmin) {
                   void runCloudWrite(() =>
                     updateUserProfilePreferences(workspaceOwnerId, {
                       selectedYear: targetYear,
@@ -1375,7 +1425,7 @@ export default function App() {
 
               if (selectedYear !== targetYear) {
                 setSelectedYear(targetYear);
-                if (isPrimaryGoogleSession && isAdmin) {
+                if (isAdmin) {
                   void runCloudWrite(() =>
                     updateUserProfilePreferences(workspaceOwnerId, {
                       selectedYear: targetYear,
@@ -1422,25 +1472,53 @@ export default function App() {
         />
       )}
 
-      {/* Users & Permissions Modal (Primary Google Admin Only) */}
-      {isPrimaryGoogleSession && isAdmin && usersModalOpen && (
+      {/* Users & Permissions Modal (Any Active Administrator) */}
+      {isAdmin && usersModalOpen && (
         <UsersManagementModal
           isOpen={usersModalOpen}
-          primaryOwnerEmail={user.email ?? ''}
-          primaryOwnerName={user.displayName ?? ''}
+          primaryOwnerEmail={ADMIN_EMAIL}
+          primaryOwnerName={
+            isPrimaryGoogleSession
+              ? user.displayName || 'Administrador Principal'
+              : 'Administrador Principal'
+          }
           staffUsers={staffUsers}
           activeOperator={activeOperator}
           onClose={() => setUsersModalOpen(false)}
           onCreateUser={async (payload) => {
-            const authUid = await createStaffAuthAccount(
-              payload.usernameOrEmail,
-              payload.password,
-              payload.fullName
-            );
+            let authUid: string | undefined;
+            let existingEmailFallback = false;
+
+            try {
+              authUid = await createStaffAuthAccount(
+                payload.usernameOrEmail,
+                payload.password,
+                payload.fullName
+              );
+            } catch (err) {
+              const code =
+                typeof err === 'object' && err !== null && 'code' in err
+                  ? String((err as { code?: unknown }).code)
+                  : '';
+              const isRealEmail =
+                payload.usernameOrEmail.includes('@') &&
+                !payload.usernameOrEmail.endsWith(`@${STAFF_EMAIL_DOMAIN}`);
+              if (
+                code.includes('auth/email-already-in-use') &&
+                payload.role === 'ADMINISTRADOR' &&
+                isRealEmail
+              ) {
+                existingEmailFallback = true;
+              } else {
+                throw err;
+              }
+            }
+
+            const staffId = authUid ?? generateId('adm');
             await runCloudWrite(() =>
               createStaffUserDoc(workspaceOwnerId, {
-                id: authUid,
-                authUid,
+                id: staffId,
+                ...(authUid ? { authUid } : {}),
                 fullName: payload.fullName,
                 usernameOrEmail: payload.usernameOrEmail,
                 loginAlias: payload.loginAlias,
@@ -1449,9 +1527,22 @@ export default function App() {
                 active: true,
               })
             );
-            showToast(
-              `Encargado "${payload.fullName}" creado para ${getBranchLabel(payload.assignedBranch)}`
-            );
+
+            if (existingEmailFallback) {
+              showToast(
+                `Administrador "${payload.fullName}" registrado. Podrá ingresar con Google (${payload.usernameOrEmail}).`
+              );
+            } else if (payload.role === 'ADMINISTRADOR') {
+              showToast(
+                `Administrador "${payload.fullName}" creado con acceso a Todas las Sedes`
+              );
+            } else {
+              showToast(
+                `Encargado "${payload.fullName}" creado para ${getBranchLabel(
+                  payload.assignedBranch
+                )}`
+              );
+            }
           }}
           onUpdateUser={async (staffId, authUid, patch) => {
             await runCloudWrite(() =>
@@ -1462,26 +1553,33 @@ export default function App() {
             );
             showToast('Permisos y sede de usuario actualizados ✓');
           }}
-          onDeleteUser={async (staffId, authUid) => {
+          onDeleteUser={async (staffId, authUid, usernameOrEmail) => {
+            if (usernameOrEmail.trim().toLowerCase() === ADMIN_EMAIL) {
+              showToast('El Administrador Principal está protegido y no puede eliminarse.');
+              return;
+            }
             await runCloudWrite(() =>
-              deleteStaffUserDoc(workspaceOwnerId, staffId, authUid)
+              deleteStaffUserDoc(workspaceOwnerId, staffId, authUid, usernameOrEmail)
             );
             if (activeStaffId === staffId) {
               setActiveStaffId(null);
             }
-            showToast('Encargado eliminado');
+            showToast('Usuario eliminado');
           }}
           onOpenSwitchOperator={() => setSwitchOperatorModalOpen(true)}
         />
       )}
 
-      {/* Preview Staff View Modal (Primary Google Admin Only) */}
-      {isPrimaryGoogleSession && switchOperatorModalOpen && (
+      {/* Preview Staff View Modal (Any Active Administrator) */}
+      {isWorkspaceAdminAccount && switchOperatorModalOpen && (
         <SwitchOperatorModal
           isOpen={switchOperatorModalOpen}
           staffUsers={staffUsers}
           activeOperator={activeOperator}
-          primaryOwnerEmail={user.email ?? ''}
+          primaryOwnerEmail={
+            isPrimaryGoogleSession ? user.email ?? ADMIN_EMAIL : activeOperator.usernameOrEmail
+          }
+          isPreviewing={Boolean(activeStaffId)}
           onClose={() => setSwitchOperatorModalOpen(false)}
           onSelectStaffOperator={selectStaffOperator}
           onRestorePrimaryAdmin={restorePrimaryAdmin}

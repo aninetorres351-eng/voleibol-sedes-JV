@@ -15,6 +15,7 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase/config';
 import { DEFAULT_LOGO_PATH } from '../data/storage';
+import { resolveStaffMembershipForUser } from '../data/firestoreService';
 import {
   ADMIN_EMAIL,
   isPrimaryAdminUser,
@@ -49,10 +50,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       if (!isPrimaryAdminUser(cred.user)) {
-        await signOut(auth);
-        setErrorMsg(
-          `El botón de Google es exclusivo para el Administrador (${ADMIN_EMAIL}). Si eres encargado de sede, ingresa con tu usuario y contraseña abajo.`
+        const membership = await resolveStaffMembershipForUser(cred.user);
+        const isAuthorizedGoogleAdmin = Boolean(
+          membership &&
+            membership.active &&
+            membership.ownerId &&
+            membership.role === 'ADMINISTRADOR'
         );
+        if (!isAuthorizedGoogleAdmin) {
+          await signOut(auth);
+          setErrorMsg(
+            `Esta cuenta de Google no está autorizada como Administrador. Usa la cuenta principal (${ADMIN_EMAIL}), solicita al Administrador que te registre con rol "Administrador (Todas las Sedes)", o ingresa abajo con tu usuario y contraseña.`
+          );
+        }
       }
     } catch (err) {
       setErrorMsg(mapFirebaseAuthError(err));
@@ -127,12 +137,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         )}
 
-        {/* Exclusive Administrator Google Sign-In */}
+        {/* Administrator Google Sign-In */}
         <div className="space-y-2.5">
           <div className="bg-blue-50/70 border border-blue-200 rounded-xl px-3.5 py-2.5 text-[11px] text-slate-700 flex items-start gap-2">
             <ShieldCheck className="w-4 h-4 text-blue-800 shrink-0 mt-0.5" />
             <span>
-              <strong>Administrador General:</strong> acceso exclusivo con la cuenta Google autorizada para gestionar las 3 sedes y usuarios.
+              <strong>Administradores:</strong> acceso con Google para el Administrador Principal o correos autorizados como Administrador (Todas las Sedes).
             </span>
           </div>
 
@@ -151,12 +161,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="relative flex items-center py-1">
           <div className="flex-grow border-t border-slate-200" />
           <span className="px-3 text-[11px] font-medium text-slate-500 bg-white whitespace-nowrap">
-            o ingresa como encargado de sede
+            o ingresa con usuario y contraseña
           </span>
           <div className="flex-grow border-t border-slate-200" />
         </div>
 
-        {/* Staff / Branch Manager Credentials Form */}
+        {/* Staff / Admin Credentials Form */}
         <form onSubmit={handleStaffSignIn} className="space-y-3.5">
           <div>
             <label
@@ -179,7 +189,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   if (errorMsg) setErrorMsg(null);
                   onClearExternalError?.();
                 }}
-                placeholder="Ej. maria o correo@club.pe"
+                placeholder="Ej. maria o correo@gmail.com"
                 className="w-full pl-9 pr-3 py-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900 disabled:bg-slate-50"
               />
             </div>

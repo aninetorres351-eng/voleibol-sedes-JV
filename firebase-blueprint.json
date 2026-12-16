@@ -128,6 +128,82 @@
         "updatedAt"
       ]
     },
+    "StaffEmailLink": {
+      "title": "StaffEmailLink",
+      "description": "Índice por correo electrónico normalizado para validar administradores adicionales al iniciar sesión con Google o credenciales",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Correo normalizado en minúsculas",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID del Administrador propietario del espacio del club",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "staffId": {
+          "type": "string",
+          "description": "ID del documento en staffUsers",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "authUid": {
+          "type": "string",
+          "description": "UID opcional en Firebase Authentication",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Nombre completo del usuario",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "loginAlias": {
+          "type": "string",
+          "description": "Usuario corto o correo ingresado",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Rol asignado",
+          "enum": ["ADMINISTRADOR", "EDITOR", "SOLO_VISTA"]
+        },
+        "assignedBranch": {
+          "type": "string",
+          "description": "Sede asignada cuando no es Administrador",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Estado habilitado de la cuenta"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización en servidor"
+        }
+      },
+      "required": [
+        "email",
+        "ownerId",
+        "staffId",
+        "fullName",
+        "role",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "StudentRecord": {
       "title": "StudentRecord",
       "description": "Registro mensual de pensión y abonos diarios de un alumno en una sede, modalidad y año",
@@ -558,7 +634,11 @@
     },
     "/staffMembers/{authUid}": {
       "schema": { "$ref": "#/entities/StaffMemberLink" },
-      "description": "Índice de acceso por UID de Firebase Auth para encargados de sede (rol y sede asignada)"
+      "description": "Índice de acceso por UID de Firebase Auth para encargados de sede y administradores adicionales"
+    },
+    "/staffEmails/{emailKey}": {
+      "schema": { "$ref": "#/entities/StaffEmailLink" },
+      "description": "Índice de acceso por correo verificado para administradores adicionales con Google"
     },
     "/users/{userId}/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentRecord" },

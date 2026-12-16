@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -14,6 +15,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase/config';
 import type {
   BranchFilter,
@@ -133,6 +135,53 @@ export async function getStaffMembership(
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
   }
+}
+
+export async function getStaffMembershipByEmail(
+  email: string
+): Promise<StaffMemberLink | null> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail || !normalizedEmail.includes('@')) return null;
+  const path = `staffEmails/${normalizedEmail}`;
+  try {
+    const snap = await getDoc(doc(db, 'staffEmails', normalizedEmail));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const role = sanitizeUserRole(data.role);
+    return {
+      authUid: typeof data.authUid === 'string' ? data.authUid : '',
+      ownerId: String(data.ownerId ?? ''),
+      staffId: String(data.staffId ?? ''),
+      fullName: String(data.fullName ?? ''),
+      usernameOrEmail: String(data.email ?? normalizedEmail),
+      loginAlias: typeof data.loginAlias === 'string' ? data.loginAlias : undefined,
+      role,
+      assignedBranch:
+        role === 'ADMINISTRADOR' ? undefined : sanitizeBranchId(data.assignedBranch),
+      active: Boolean(data.active ?? false),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function resolveStaffMembershipForUser(
+  user: User
+): Promise<StaffMemberLink | null> {
+  const byUid = await getStaffMembership(user.uid);
+  if (byUid) {
+    return byUid;
+  }
+  if (user.email && user.emailVerified) {
+    const byEmail = await getStaffMembershipByEmail(user.email);
+    if (byEmail) {
+      return {
+        ...byEmail,
+        authUid: byEmail.authUid || user.uid,
+      };
+    }
+  }
+  return null;
 }
 
 export async function getUserProfileReadOnly(uid: string): Promise<UserProfilePrefs> {
@@ -852,12 +901,17 @@ export async function createStaffUserDoc(
 ): Promise<void> {
   const path = `users/${uid}/staffUsers/${staff.id}`;
   const cleanName = staff.fullName.trim().slice(0, 120);
-  const cleanUsername = staff.usernameOrEmail.trim().slice(0, 120);
+  const cleanUsername = staff.usernameOrEmail.trim().toLowerCase().slice(0, 120);
   const cleanAlias = (staff.loginAlias ?? cleanUsername).trim().slice(0, 120);
   if (!cleanName || !cleanUsername) return;
-  if (!staff.authUid && (!staff.pinSalt || !staff.pinHash)) return;
 
   const cleanRole = sanitizeUserRole(staff.role);
+  const canCreateWithoutUid =
+    cleanRole === 'ADMINISTRADOR' && cleanUsername.includes('@');
+  if (!staff.authUid && (!staff.pinSalt || !staff.pinHash) && !canCreateWithoutUid) {
+    return;
+  }
+
   const safeBranch =
     cleanRole === 'ADMINISTRADOR' ? undefined : sanitizeBranchId(staff.assignedBranch);
 
@@ -907,6 +961,27 @@ export async function createStaffUserDoc(
       batch.set(doc(db, 'staffMembers', authUid), memberPayload);
     }
 
+    if (cleanUsername.includes('@')) {
+      const emailPayload: Record<string, unknown> = {
+        email: cleanUsername,
+        ownerId: uid,
+        staffId: staff.id,
+        fullName: cleanName,
+        loginAlias: cleanAlias,
+        role: cleanRole,
+        active: Boolean(staff.active),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (staff.authUid) {
+        emailPayload.authUid = staff.authUid.trim().slice(0, 128);
+      }
+      if (safeBranch) {
+        emailPayload.assignedBranch = safeBranch;
+      }
+      batch.set(doc(db, 'staffEmails', cleanUsername), emailPayload);
+    }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -930,10 +1005,50 @@ export async function updateStaffUserDoc(
 ): Promise<void> {
   const path = `users/${uid}/staffUsers/${staffId}`;
   try {
+    const staffRef = doc(db, 'users', uid, 'staffUsers', staffId);
+    const existingSnap = await getDoc(staffRef);
+    const existingData = existingSnap.exists() ? existingSnap.data() : undefined;
+
+    const resolvedAuthUid =
+      (patch.authUid || (typeof existingData?.authUid === 'string' ? existingData.authUid : ''))
+        .trim()
+        .slice(0, 128);
+    const resolvedEmail = (
+      patch.usernameOrEmail ||
+      (typeof existingData?.usernameOrEmail === 'string' ? existingData.usernameOrEmail : '')
+    )
+      .trim()
+      .toLowerCase()
+      .slice(0, 120);
+    const resolvedName = (
+      patch.fullName ?? (typeof existingData?.fullName === 'string' ? existingData.fullName : '')
+    )
+      .trim()
+      .slice(0, 120);
+    const resolvedAlias = (
+      patch.loginAlias ??
+      (typeof existingData?.loginAlias === 'string' ? existingData.loginAlias : resolvedEmail)
+    )
+      .trim()
+      .slice(0, 120);
+    const nextRole =
+      patch.role !== undefined
+        ? sanitizeUserRole(patch.role)
+        : sanitizeUserRole(existingData?.role);
+    const nextBranch =
+      nextRole === 'ADMINISTRADOR'
+        ? undefined
+        : sanitizeBranchId(patch.assignedBranch ?? existingData?.assignedBranch);
+    const nextActive =
+      patch.active !== undefined ? Boolean(patch.active) : Boolean(existingData?.active ?? true);
+
     const staffPayload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
     };
     const memberPayload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    const emailUpdatePayload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
     };
 
@@ -942,9 +1057,10 @@ export async function updateStaffUserDoc(
       if (!clean) return;
       staffPayload.fullName = clean;
       memberPayload.fullName = clean;
+      emailUpdatePayload.fullName = clean;
     }
     if (patch.usernameOrEmail !== undefined) {
-      const clean = patch.usernameOrEmail.trim().slice(0, 120);
+      const clean = patch.usernameOrEmail.trim().toLowerCase().slice(0, 120);
       if (!clean) return;
       staffPayload.usernameOrEmail = clean;
       memberPayload.usernameOrEmail = clean;
@@ -953,34 +1069,71 @@ export async function updateStaffUserDoc(
       const clean = patch.loginAlias.trim().slice(0, 120);
       staffPayload.loginAlias = clean;
       memberPayload.loginAlias = clean;
+      emailUpdatePayload.loginAlias = clean;
     }
     if (patch.role !== undefined) {
-      const cleanRole = sanitizeUserRole(patch.role);
-      staffPayload.role = cleanRole;
-      memberPayload.role = cleanRole;
-      if (cleanRole !== 'ADMINISTRADOR' && patch.assignedBranch === undefined) {
-        staffPayload.assignedBranch = DEFAULT_BRANCH;
-        memberPayload.assignedBranch = DEFAULT_BRANCH;
+      staffPayload.role = nextRole;
+      memberPayload.role = nextRole;
+      emailUpdatePayload.role = nextRole;
+      if (nextRole === 'ADMINISTRADOR') {
+        staffPayload.assignedBranch = deleteField();
+        memberPayload.assignedBranch = deleteField();
+        emailUpdatePayload.assignedBranch = deleteField();
+      } else if (nextBranch) {
+        staffPayload.assignedBranch = nextBranch;
+        memberPayload.assignedBranch = nextBranch;
+        emailUpdatePayload.assignedBranch = nextBranch;
       }
-    }
-    if (patch.assignedBranch !== undefined) {
+    } else if (patch.assignedBranch !== undefined && nextRole !== 'ADMINISTRADOR') {
       const cleanBranch = sanitizeBranchId(patch.assignedBranch);
       staffPayload.assignedBranch = cleanBranch;
       memberPayload.assignedBranch = cleanBranch;
+      emailUpdatePayload.assignedBranch = cleanBranch;
     }
     if (patch.pinSalt !== undefined && patch.pinHash !== undefined) {
       staffPayload.pinSalt = patch.pinSalt.slice(0, 64);
       staffPayload.pinHash = patch.pinHash.slice(0, 128);
     }
     if (patch.active !== undefined) {
-      staffPayload.active = Boolean(patch.active);
-      memberPayload.active = Boolean(patch.active);
+      staffPayload.active = nextActive;
+      memberPayload.active = nextActive;
+      emailUpdatePayload.active = nextActive;
     }
 
+    const emailDocRef =
+      resolvedEmail && resolvedEmail.includes('@')
+        ? doc(db, 'staffEmails', resolvedEmail)
+        : null;
+    const emailSnap = emailDocRef ? await getDoc(emailDocRef) : null;
+
     const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid, 'staffUsers', staffId), staffPayload);
-    if (patch.authUid) {
-      batch.update(doc(db, 'staffMembers', patch.authUid), memberPayload);
+    batch.update(staffRef, staffPayload);
+    if (resolvedAuthUid) {
+      batch.update(doc(db, 'staffMembers', resolvedAuthUid), memberPayload);
+    }
+    if (emailDocRef && resolvedName) {
+      if (emailSnap?.exists()) {
+        batch.update(emailDocRef, emailUpdatePayload);
+      } else {
+        const emailCreatePayload: Record<string, unknown> = {
+          email: resolvedEmail,
+          ownerId: uid,
+          staffId,
+          fullName: resolvedName,
+          loginAlias: resolvedAlias,
+          role: nextRole,
+          active: nextActive,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (resolvedAuthUid) {
+          emailCreatePayload.authUid = resolvedAuthUid;
+        }
+        if (nextBranch) {
+          emailCreatePayload.assignedBranch = nextBranch;
+        }
+        batch.set(emailDocRef, emailCreatePayload);
+      }
     }
     await batch.commit();
   } catch (error) {
@@ -991,14 +1144,19 @@ export async function updateStaffUserDoc(
 export async function deleteStaffUserDoc(
   uid: string,
   staffId: string,
-  authUid?: string
+  authUid?: string,
+  usernameOrEmail?: string
 ): Promise<void> {
   const path = `users/${uid}/staffUsers/${staffId}`;
   try {
+    const cleanEmail = (usernameOrEmail ?? '').trim().toLowerCase();
     const batch = writeBatch(db);
     batch.delete(doc(db, 'users', uid, 'staffUsers', staffId));
     if (authUid) {
       batch.delete(doc(db, 'staffMembers', authUid));
+    }
+    if (cleanEmail && cleanEmail.includes('@')) {
+      batch.delete(doc(db, 'staffEmails', cleanEmail));
     }
     await batch.commit();
   } catch (error) {
