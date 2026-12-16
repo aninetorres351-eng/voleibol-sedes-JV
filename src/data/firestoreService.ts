@@ -291,7 +291,10 @@ export function subscribeUserCollections(
   const unsubStudents = onSnapshot(
     studentsQ,
     (snapshot) => {
-      let rows: FirestoreStudentDoc[] = snapshot.docs.map((d) => {
+      const rawDocs = lockedBranch
+        ? snapshot.docs.filter((d) => d.data().branch === lockedBranch)
+        : snapshot.docs;
+      const rows: FirestoreStudentDoc[] = rawDocs.map((d) => {
         const data = d.data();
         return {
           id: d.id,
@@ -308,9 +311,6 @@ export function subscribeUserCollections(
           order: Number(data.order ?? 0),
         };
       });
-      if (lockedBranch) {
-        rows = rows.filter((r) => r.branch === lockedBranch);
-      }
       rows.sort((a, b) => a.order - b.order);
       onStudents(rows);
     },
@@ -322,7 +322,10 @@ export function subscribeUserCollections(
   const unsubExpenses = onSnapshot(
     expensesQ,
     (snapshot) => {
-      let rows: FirestoreExpenseDoc[] = snapshot.docs.map((d) => {
+      const rawDocs = lockedBranch
+        ? snapshot.docs.filter((d) => d.data().branch === lockedBranch)
+        : snapshot.docs;
+      const rows: FirestoreExpenseDoc[] = rawDocs.map((d) => {
         const data = d.data();
         return {
           id: d.id,
@@ -337,9 +340,6 @@ export function subscribeUserCollections(
           order: Number(data.order ?? 0),
         };
       });
-      if (lockedBranch) {
-        rows = rows.filter((r) => r.branch === lockedBranch);
-      }
       rows.sort((a, b) => a.order - b.order);
       onExpenses(rows);
     },
@@ -351,7 +351,10 @@ export function subscribeUserCollections(
   const unsubMovements = onSnapshot(
     movementsQ,
     (snapshot) => {
-      let rows: MovementRecord[] = snapshot.docs.map((d) => {
+      const rawDocs = lockedBranch
+        ? snapshot.docs.filter((d) => d.data().branch === lockedBranch)
+        : snapshot.docs;
+      const rows: MovementRecord[] = rawDocs.map((d) => {
         const data = d.data();
         return {
           id: d.id,
@@ -377,9 +380,6 @@ export function subscribeUserCollections(
             typeof data.evidenceMimeType === 'string' ? data.evidenceMimeType : '',
         };
       });
-      if (lockedBranch) {
-        rows = rows.filter((r) => r.branch === lockedBranch);
-      }
       rows.sort((a, b) => b.recordedAtMs - a.recordedAtMs);
       onMovements(rows);
     },
@@ -1191,5 +1191,77 @@ export async function restoreBackupToFirestore(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+function normalizeTestLabel(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export async function cleanupLegacyDec2026TestDocs(
+  uid: string,
+  students: FirestoreStudentDoc[],
+  expenses: FirestoreExpenseDoc[],
+  movements: MovementRecord[]
+): Promise<number> {
+  const legacyStudentNames = new Set(['luis mi torres', 'manuel']);
+  const legacyExpenseConcepts = new Set(['pago profesor']);
+  const legacyMovementSubjects = new Set([
+    'luis mi torres',
+    'manuel',
+    'pago profesor',
+  ]);
+
+  const studentsToDelete = students.filter(
+    (s) =>
+      s.year === 2026 &&
+      s.monthIndex === 11 &&
+      s.branch === 'SAN_MIGUEL' &&
+      legacyStudentNames.has(normalizeTestLabel(s.fullName))
+  );
+  const deletedStudentIds = new Set(studentsToDelete.map((s) => s.id));
+
+  const expensesToDelete = expenses.filter(
+    (e) =>
+      e.year === 2026 &&
+      e.monthIndex === 11 &&
+      e.branch === 'SAN_MIGUEL' &&
+      legacyExpenseConcepts.has(normalizeTestLabel(e.concept))
+  );
+
+  const movementsToDelete = movements.filter(
+    (m) =>
+      m.year === 2026 &&
+      m.monthIndex === 11 &&
+      m.branch === 'SAN_MIGUEL' &&
+      (legacyMovementSubjects.has(normalizeTestLabel(m.subject)) ||
+        (m.studentId ? deletedStudentIds.has(m.studentId) : false))
+  );
+
+  const refs = [
+    ...studentsToDelete.map((s) => doc(db, 'users', uid, 'students', s.id)),
+    ...expensesToDelete.map((e) => doc(db, 'users', uid, 'expenses', e.id)),
+    ...movementsToDelete.map((m) => doc(db, 'users', uid, 'movements', m.id)),
+    ...movementsToDelete
+      .filter((m) => Boolean(m.evidenceId))
+      .map((m) => doc(db, 'users', uid, 'evidences', m.evidenceId!)),
+  ];
+
+  if (refs.length === 0) return 0;
+
+  const path = `users/${uid}/students`;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < refs.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const ref of refs.slice(i, i + chunkSize)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+    return refs.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+    return 0;
   }
 }

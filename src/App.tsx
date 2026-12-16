@@ -32,6 +32,7 @@ import {
 } from './data/storage';
 import {
   buildModalitiesTree,
+  cleanupLegacyDec2026TestDocs,
   clearAllUserDocs,
   createEvidenceDoc,
   createExpenseDoc,
@@ -130,6 +131,7 @@ export default function App() {
   const [jumpToTodaySignal, setJumpToTodaySignal] = useState(0);
 
   const pendingWritesRef = useRef(0);
+  const dec2026CleanupRunningRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -227,11 +229,7 @@ export default function App() {
           setAuthError(null);
           setStaffMembership(membership);
           setWorkspaceOwnerId(membership.ownerId);
-          setSelectedBranch(
-            membership.role === 'ADMINISTRADOR'
-              ? DEFAULT_BRANCH
-              : sanitizeBranchId(membership.assignedBranch)
-          );
+          setSelectedBranch(sanitizeBranchId(membership.assignedBranch));
 
           const prefs = await getUserProfileReadOnly(membership.ownerId);
           if (cancelled) return;
@@ -273,15 +271,10 @@ export default function App() {
           return;
         }
         const nextRole =
-          data.role === 'ADMINISTRADOR' ||
-          data.role === 'EDITOR' ||
-          data.role === 'SOLO_VISTA'
+          data.role === 'EDITOR' || data.role === 'SOLO_VISTA'
             ? data.role
             : 'SOLO_VISTA';
-        const nextBranch =
-          nextRole === 'ADMINISTRADOR'
-            ? undefined
-            : sanitizeBranchId(data.assignedBranch);
+        const nextBranch = sanitizeBranchId(data.assignedBranch);
         setStaffMembership((prev) => ({
           authUid: user.uid,
           ownerId: String(data.ownerId ?? prev?.ownerId ?? ''),
@@ -294,9 +287,7 @@ export default function App() {
           assignedBranch: nextBranch,
           active: true,
         }));
-        if (nextBranch) {
-          setSelectedBranch(nextBranch);
-        }
+        setSelectedBranch(nextBranch);
       },
       () => {
         // Ignore transient permission errors during sign-out
@@ -365,19 +356,36 @@ export default function App() {
       (!isPrimaryGoogleSession && !staffMembership)
   );
 
-  const isAdmin = !pendingStaffResolve && activeOperator.role === 'ADMINISTRADOR';
+  const isAdmin =
+    isPrimaryGoogleSession &&
+    !pendingStaffResolve &&
+    activeOperator.role === 'ADMINISTRADOR';
   const canEdit = !pendingStaffResolve && activeOperator.role !== 'SOLO_VISTA';
   const lockedBranch: BranchId | null = useMemo(() => {
     if (pendingStaffResolve) return null;
-    if (activeOperator.role === 'ADMINISTRADOR') return null;
+    if (isPrimaryGoogleSession && activeOperator.role === 'ADMINISTRADOR') {
+      return null;
+    }
     return sanitizeBranchId(activeOperator.assignedBranch);
-  }, [pendingStaffResolve, activeOperator.role, activeOperator.assignedBranch]);
+  }, [
+    pendingStaffResolve,
+    isPrimaryGoogleSession,
+    activeOperator.role,
+    activeOperator.assignedBranch,
+  ]);
 
   const effectiveBranchFilter: BranchFilter = lockedBranch ?? selectedBranch;
 
-  // Real-time Firestore subscriptions (gated on authReady + profileReady + workspaceOwnerId + lockedBranch)
+  // Real-time Firestore subscriptions (strictly gated on branch lock for non-primary-admin users)
   useEffect(() => {
-    if (!authReady || !profileReady || !user || !workspaceOwnerId || pendingStaffResolve) {
+    if (
+      !authReady ||
+      !profileReady ||
+      !user ||
+      !workspaceOwnerId ||
+      pendingStaffResolve ||
+      (!isPrimaryGoogleSession && !lockedBranch)
+    ) {
       return;
     }
 
@@ -410,6 +418,73 @@ export default function App() {
     lockedBranch,
     pendingStaffResolve,
     isPrimaryGoogleSession,
+  ]);
+
+  // Automatic cleanup of legacy December 2026 test entries in Sede San Miguel when primary Admin opens the app
+  useEffect(() => {
+    if (
+      !isPrimaryGoogleSession ||
+      !profileReady ||
+      !workspaceOwnerId ||
+      lockedBranch !== null ||
+      dec2026CleanupRunningRef.current
+    ) {
+      return;
+    }
+
+    const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+    const hasLegacyStudents = studentDocs.some(
+      (s) =>
+        s.year === 2026 &&
+        s.monthIndex === 11 &&
+        s.branch === 'SAN_MIGUEL' &&
+        (norm(s.fullName) === 'luis mi torres' || norm(s.fullName) === 'manuel')
+    );
+    const hasLegacyExpenses = expenseDocs.some(
+      (e) =>
+        e.year === 2026 &&
+        e.monthIndex === 11 &&
+        e.branch === 'SAN_MIGUEL' &&
+        norm(e.concept) === 'pago profesor'
+    );
+    const hasLegacyMovements = movementDocs.some(
+      (m) =>
+        m.year === 2026 &&
+        m.monthIndex === 11 &&
+        m.branch === 'SAN_MIGUEL' &&
+        (norm(m.subject) === 'luis mi torres' ||
+          norm(m.subject) === 'manuel' ||
+          norm(m.subject) === 'pago profesor')
+    );
+
+    if (!hasLegacyStudents && !hasLegacyExpenses && !hasLegacyMovements) {
+      return;
+    }
+
+    dec2026CleanupRunningRef.current = true;
+    void cleanupLegacyDec2026TestDocs(
+      workspaceOwnerId,
+      studentDocs,
+      expenseDocs,
+      movementDocs
+    )
+      .then((deletedCount) => {
+        if (deletedCount > 0) {
+          showToast('Registros de prueba de diciembre 2026 eliminados.');
+        }
+      })
+      .finally(() => {
+        dec2026CleanupRunningRef.current = false;
+      });
+  }, [
+    isPrimaryGoogleSession,
+    profileReady,
+    workspaceOwnerId,
+    lockedBranch,
+    studentDocs,
+    expenseDocs,
+    movementDocs,
+    showToast,
   ]);
 
   const selectStaffOperator = useCallback(

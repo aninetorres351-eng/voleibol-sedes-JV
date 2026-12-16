@@ -55,19 +55,17 @@ service cloud.firestore {
 
     function canReadBranchData(userId, branch) {
       return isWorkspaceOwner(userId) || (
-        hasActiveStaffMembership(userId) && (
-          staffRole() == 'ADMINISTRADOR' ||
-          branch == staffBranch()
-        )
+        hasActiveStaffMembership(userId)
+        && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
+        && branch == staffBranch()
       );
     }
 
     function canEditBranchData(userId, branch) {
       return isWorkspaceOwner(userId) || (
-        hasActiveStaffMembership(userId) && (
-          staffRole() == 'ADMINISTRADOR' ||
-          (staffRole() == 'EDITOR' && branch == staffBranch())
-        )
+        hasActiveStaffMembership(userId)
+        && staffRole() == 'EDITOR'
+        && branch == staffBranch()
       );
     }
 
@@ -393,7 +391,8 @@ service cloud.firestore {
             (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
-              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+              && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
+              && existing().branch == staffBranch())
           );
         allow create: if isValidId(userId)
           && isValidId(studentId)
@@ -440,7 +439,8 @@ service cloud.firestore {
             (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
-              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+              && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
+              && existing().branch == staffBranch())
           );
         allow create: if isValidId(userId)
           && isValidId(expenseId)
@@ -487,7 +487,8 @@ service cloud.firestore {
             (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
-              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+              && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
+              && existing().branch == staffBranch())
           );
         allow create: if isValidId(userId)
           && isValidId(movementId)
@@ -568,7 +569,8 @@ service cloud.firestore {
             (isWorkspaceOwner(userId) && existing().ownerId == userId) ||
             (hasActiveStaffMembership(userId)
               && existing().ownerId == userId
-              && (staffRole() == 'ADMINISTRADOR' || existing().branch == staffBranch()))
+              && (staffRole() == 'EDITOR' || staffRole() == 'SOLO_VISTA')
+              && existing().branch == staffBranch())
           );
         allow create: if isValidId(userId)
           && isValidId(evidenceId)
