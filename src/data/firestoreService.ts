@@ -1,0 +1,1048 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase/config';
+import type {
+  BranchFilter,
+  BranchId,
+  ClubStoreData,
+  EvidenceRecord,
+  ExpenseRow,
+  Modality,
+  MonthIndex,
+  MovementRecord,
+  PaymentMethod,
+  StaffUserRecord,
+  StudentPaymentRow,
+  UserRole,
+  YearLedgerData,
+} from '../types/club';
+import { DEFAULT_MODALITY, DEFAULT_YEAR, generateId } from './storage';
+import { createEmptyMonthLedger, createEmptyYearLedger } from '../utils/calculations';
+import { roundCurrency } from '../utils/calendar';
+import { DEFAULT_BRANCH, sanitizeBranchFilter, sanitizeBranchId } from '../utils/branches';
+import { isValidEvidenceDataUrl } from '../utils/evidence';
+
+export interface FirestoreStudentDoc {
+  id: string;
+  ownerId: string;
+  branch: BranchId;
+  modality: Modality;
+  year: number;
+  monthIndex: MonthIndex;
+  scopeKey: string;
+  boleta: string;
+  fullName: string;
+  pension: number;
+  dailyPayments: Record<number, number>;
+  order: number;
+}
+
+export interface FirestoreExpenseDoc {
+  id: string;
+  ownerId: string;
+  branch: BranchId;
+  modality: Modality;
+  year: number;
+  monthIndex: MonthIndex;
+  scopeKey: string;
+  concept: string;
+  dailyAmounts: Record<number, number>;
+  order: number;
+}
+
+export interface UserProfilePrefs {
+  clubName: string;
+  selectedYear: number;
+  selectedModality: Modality;
+  selectedBranch: BranchFilter;
+}
+
+function sanitizePaymentMethod(raw: unknown): PaymentMethod | undefined {
+  if (raw === 'Efectivo' || raw === 'Yape' || raw === 'Transferencia') {
+    return raw;
+  }
+  return undefined;
+}
+
+function sanitizeUserRole(raw: unknown): UserRole {
+  if (raw === 'ADMINISTRADOR' || raw === 'EDITOR' || raw === 'SOLO_VISTA') {
+    return raw;
+  }
+  return 'SOLO_VISTA';
+}
+
+function sanitizeDailyMap(raw: Record<string | number, unknown> | undefined): Record<number, number> {
+  const clean: Record<number, number> = {};
+  if (!raw || typeof raw !== 'object') return clean;
+  for (const [k, v] of Object.entries(raw)) {
+    const day = Number(k);
+    const amount = Number(v);
+    if (
+      Number.isInteger(day) &&
+      day >= 1 &&
+      day <= 31 &&
+      Number.isFinite(amount) &&
+      amount > 0
+    ) {
+      clean[day] = roundCurrency(amount);
+    }
+  }
+  return clean;
+}
+
+export function buildScopeKey(modality: Modality, year: number): string {
+  return `${modality}_${year}`;
+}
+
+export async function ensureUserProfile(uid: string): Promise<UserProfilePrefs> {
+  const path = `users/${uid}`;
+  const ref = doc(db, 'users', uid);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data = snap.data();
+      return {
+        clubName:
+          typeof data.clubName === 'string' && data.clubName.length > 0
+            ? data.clubName
+            : 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO',
+        selectedYear:
+          typeof data.selectedYear === 'number' ? data.selectedYear : DEFAULT_YEAR,
+        selectedModality:
+          data.selectedModality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+        selectedBranch: sanitizeBranchFilter(data.selectedBranch),
+      };
+    }
+
+    const initial: UserProfilePrefs = {
+      clubName: 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO',
+      selectedYear: DEFAULT_YEAR,
+      selectedModality: DEFAULT_MODALITY,
+      selectedBranch: DEFAULT_BRANCH,
+    };
+
+    await setDoc(ref, {
+      ownerId: uid,
+      ...initial,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return initial;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function updateUserProfilePreferences(
+  uid: string,
+  patch: Partial<UserProfilePrefs>
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.clubName !== undefined) {
+      payload.clubName = patch.clubName.trim().slice(0, 140) || 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO';
+    }
+    if (patch.selectedYear !== undefined) {
+      payload.selectedYear = Math.trunc(patch.selectedYear);
+    }
+    if (patch.selectedModality !== undefined) {
+      payload.selectedModality = patch.selectedModality;
+    }
+    if (patch.selectedBranch !== undefined) {
+      payload.selectedBranch = sanitizeBranchFilter(patch.selectedBranch);
+    }
+    await updateDoc(doc(db, 'users', uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserCollections(
+  uid: string,
+  lockedBranch: BranchId | null,
+  onStudents: (docs: FirestoreStudentDoc[]) => void,
+  onExpenses: (docs: FirestoreExpenseDoc[]) => void,
+  onMovements: (docs: MovementRecord[]) => void,
+  onStaffUsers?: (docs: StaffUserRecord[]) => void
+): Unsubscribe {
+  const studentsPath = `users/${uid}/students`;
+  const expensesPath = `users/${uid}/expenses`;
+  const movementsPath = `users/${uid}/movements`;
+  const staffPath = `users/${uid}/staffUsers`;
+
+  const studentsQ = query(
+    collection(db, 'users', uid, 'students'),
+    where('ownerId', '==', uid),
+    limit(2000)
+  );
+
+  const expensesQ = query(
+    collection(db, 'users', uid, 'expenses'),
+    where('ownerId', '==', uid),
+    limit(1200)
+  );
+
+  const movementsQ = query(
+    collection(db, 'users', uid, 'movements'),
+    where('ownerId', '==', uid),
+    limit(2000)
+  );
+
+  const staffQ = query(
+    collection(db, 'users', uid, 'staffUsers'),
+    where('ownerId', '==', uid),
+    limit(100)
+  );
+
+  const unsubStudents = onSnapshot(
+    studentsQ,
+    (snapshot) => {
+      let rows: FirestoreStudentDoc[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? uid),
+          branch: sanitizeBranchId(data.branch),
+          modality: data.modality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+          year: Number(data.year ?? DEFAULT_YEAR),
+          monthIndex: Number(data.monthIndex ?? 0) as MonthIndex,
+          scopeKey: String(data.scopeKey ?? ''),
+          boleta: String(data.boleta ?? ''),
+          fullName: String(data.fullName ?? ''),
+          pension: roundCurrency(Number(data.pension ?? 0)),
+          dailyPayments: sanitizeDailyMap(data.dailyPayments as Record<string, unknown>),
+          order: Number(data.order ?? 0),
+        };
+      });
+      if (lockedBranch) {
+        rows = rows.filter((r) => r.branch === lockedBranch);
+      }
+      rows.sort((a, b) => a.order - b.order);
+      onStudents(rows);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, studentsPath);
+    }
+  );
+
+  const unsubExpenses = onSnapshot(
+    expensesQ,
+    (snapshot) => {
+      let rows: FirestoreExpenseDoc[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? uid),
+          branch: sanitizeBranchId(data.branch),
+          modality: data.modality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+          year: Number(data.year ?? DEFAULT_YEAR),
+          monthIndex: Number(data.monthIndex ?? 0) as MonthIndex,
+          scopeKey: String(data.scopeKey ?? ''),
+          concept: String(data.concept ?? ''),
+          dailyAmounts: sanitizeDailyMap(data.dailyAmounts as Record<string, unknown>),
+          order: Number(data.order ?? 0),
+        };
+      });
+      if (lockedBranch) {
+        rows = rows.filter((r) => r.branch === lockedBranch);
+      }
+      rows.sort((a, b) => a.order - b.order);
+      onExpenses(rows);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, expensesPath);
+    }
+  );
+
+  const unsubMovements = onSnapshot(
+    movementsQ,
+    (snapshot) => {
+      let rows: MovementRecord[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? uid),
+          branch: sanitizeBranchId(data.branch),
+          type: data.type === 'EGRESO' ? 'EGRESO' : 'INGRESO',
+          modality: data.modality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+          year: Number(data.year ?? DEFAULT_YEAR),
+          monthIndex: Number(data.monthIndex ?? 0) as MonthIndex,
+          day: Number(data.day ?? 1),
+          dateLabel: String(data.dateLabel ?? ''),
+          timeLabel: String(data.timeLabel ?? ''),
+          recordedAtMs: Number(data.recordedAtMs ?? 0),
+          subject: String(data.subject ?? ''),
+          amount: roundCurrency(Number(data.amount ?? 0)),
+          receiptNumber: typeof data.receiptNumber === 'string' ? data.receiptNumber : '',
+          studentId: typeof data.studentId === 'string' ? data.studentId : '',
+          paymentMethod: sanitizePaymentMethod(data.paymentMethod),
+          recordedBy: typeof data.recordedBy === 'string' ? data.recordedBy : '',
+          evidenceId: typeof data.evidenceId === 'string' ? data.evidenceId : '',
+          evidenceName: typeof data.evidenceName === 'string' ? data.evidenceName : '',
+          evidenceMimeType:
+            typeof data.evidenceMimeType === 'string' ? data.evidenceMimeType : '',
+        };
+      });
+      if (lockedBranch) {
+        rows = rows.filter((r) => r.branch === lockedBranch);
+      }
+      rows.sort((a, b) => b.recordedAtMs - a.recordedAtMs);
+      onMovements(rows);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, movementsPath);
+    }
+  );
+
+  const unsubStaff = onStaffUsers
+    ? onSnapshot(
+        staffQ,
+        (snapshot) => {
+          const rows: StaffUserRecord[] = snapshot.docs.map((d) => {
+            const data = d.data();
+            const role = sanitizeUserRole(data.role);
+            return {
+              id: d.id,
+              ownerId: String(data.ownerId ?? uid),
+              fullName: String(data.fullName ?? ''),
+              usernameOrEmail: String(data.usernameOrEmail ?? ''),
+              role,
+              assignedBranch:
+                role === 'ADMINISTRADOR'
+                  ? undefined
+                  : sanitizeBranchId(data.assignedBranch),
+              pinSalt: String(data.pinSalt ?? ''),
+              pinHash: String(data.pinHash ?? ''),
+              active: Boolean(data.active ?? true),
+            };
+          });
+          rows.sort((a, b) => a.fullName.localeCompare(b.fullName));
+          onStaffUsers(rows);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, staffPath);
+        }
+      )
+    : () => {};
+
+  return () => {
+    unsubStudents();
+    unsubExpenses();
+    unsubMovements();
+    unsubStaff();
+  };
+}
+
+export function buildModalitiesTree(
+  students: FirestoreStudentDoc[],
+  expenses: FirestoreExpenseDoc[],
+  ensureYear: number,
+  branchFilter: BranchFilter = 'ALL'
+): Record<Modality, Record<number, YearLedgerData>> {
+  const modalities: Record<Modality, Record<number, YearLedgerData>> = {
+    ACADEMIA: {
+      [ensureYear]: createEmptyYearLedger(),
+    },
+    VACACIONES: {
+      [ensureYear]: createEmptyYearLedger(),
+    },
+  };
+
+  for (const stu of students) {
+    if (branchFilter !== 'ALL' && stu.branch !== branchFilter) continue;
+    const modMap = modalities[stu.modality];
+    if (!modMap[stu.year]) {
+      modMap[stu.year] = createEmptyYearLedger();
+    }
+    const monthLedger = modMap[stu.year][stu.monthIndex] ?? createEmptyMonthLedger();
+    monthLedger.students.push({
+      id: stu.id,
+      branch: stu.branch,
+      boleta: stu.boleta,
+      fullName: stu.fullName,
+      pension: stu.pension,
+      dailyPayments: stu.dailyPayments,
+      order: stu.order,
+    });
+    modMap[stu.year][stu.monthIndex] = monthLedger;
+  }
+
+  for (const exp of expenses) {
+    if (branchFilter !== 'ALL' && exp.branch !== branchFilter) continue;
+    const modMap = modalities[exp.modality];
+    if (!modMap[exp.year]) {
+      modMap[exp.year] = createEmptyYearLedger();
+    }
+    const monthLedger = modMap[exp.year][exp.monthIndex] ?? createEmptyMonthLedger();
+    monthLedger.expenses.push({
+      id: exp.id,
+      branch: exp.branch,
+      concept: exp.concept,
+      dailyAmounts: exp.dailyAmounts,
+      order: exp.order,
+    });
+    modMap[exp.year][exp.monthIndex] = monthLedger;
+  }
+
+  return modalities;
+}
+
+export async function createStudentDoc(
+  uid: string,
+  branch: BranchId,
+  modality: Modality,
+  year: number,
+  monthIndex: MonthIndex,
+  student: StudentPaymentRow,
+  order: number
+): Promise<void> {
+  const path = `users/${uid}/students/${student.id}`;
+  const cleanName = student.fullName.trim().slice(0, 120);
+  if (!cleanName) return;
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'students', student.id), {
+      ownerId: uid,
+      branch: sanitizeBranchId(branch),
+      modality,
+      year: Math.trunc(year),
+      monthIndex: Math.trunc(monthIndex),
+      scopeKey: buildScopeKey(modality, Math.trunc(year)),
+      boleta: student.boleta.trim().slice(0, 40),
+      fullName: cleanName,
+      pension: Math.max(0, roundCurrency(student.pension)),
+      dailyPayments: sanitizeDailyMap(student.dailyPayments),
+      order: Math.max(0, order),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createStudentsBatch(
+  uid: string,
+  branch: BranchId,
+  modality: Modality,
+  year: number,
+  monthIndex: MonthIndex,
+  students: Array<{ student: StudentPaymentRow; order: number }>
+): Promise<void> {
+  if (students.length === 0) return;
+  const path = `users/${uid}/students`;
+  const safeBranch = sanitizeBranchId(branch);
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < students.length; i += chunkSize) {
+      const chunk = students.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const cleanName = item.student.fullName.trim().slice(0, 120);
+        if (!cleanName) continue;
+        const ref = doc(db, 'users', uid, 'students', item.student.id);
+        batch.set(ref, {
+          ownerId: uid,
+          branch: safeBranch,
+          modality,
+          year: Math.trunc(year),
+          monthIndex: Math.trunc(monthIndex),
+          scopeKey: buildScopeKey(modality, Math.trunc(year)),
+          boleta: item.student.boleta.trim().slice(0, 40),
+          fullName: cleanName,
+          pension: Math.max(0, roundCurrency(item.student.pension)),
+          dailyPayments: sanitizeDailyMap(item.student.dailyPayments),
+          order: Math.max(0, item.order),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateStudentDoc(
+  uid: string,
+  studentId: string,
+  patch: {
+    boleta?: string;
+    fullName?: string;
+    pension?: number;
+    dailyPayments?: Record<number, number>;
+    order?: number;
+  }
+): Promise<void> {
+  const path = `users/${uid}/students/${studentId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.boleta !== undefined) {
+      payload.boleta = patch.boleta.trim().slice(0, 40);
+    }
+    if (patch.fullName !== undefined) {
+      const cleanName = patch.fullName.trim().slice(0, 120);
+      if (!cleanName) return;
+      payload.fullName = cleanName;
+    }
+    if (patch.pension !== undefined) {
+      payload.pension = Math.max(0, roundCurrency(patch.pension));
+    }
+    if (patch.dailyPayments !== undefined) {
+      payload.dailyPayments = sanitizeDailyMap(patch.dailyPayments);
+    }
+    if (patch.order !== undefined) {
+      payload.order = Math.max(0, patch.order);
+    }
+    await updateDoc(doc(db, 'users', uid, 'students', studentId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudentDoc(uid: string, studentId: string): Promise<void> {
+  const path = `users/${uid}/students/${studentId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'students', studentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createExpenseDoc(
+  uid: string,
+  branch: BranchId,
+  modality: Modality,
+  year: number,
+  monthIndex: MonthIndex,
+  expense: ExpenseRow,
+  order: number
+): Promise<void> {
+  const path = `users/${uid}/expenses/${expense.id}`;
+  const cleanConcept = expense.concept.trim().slice(0, 200);
+  if (!cleanConcept) return;
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'expenses', expense.id), {
+      ownerId: uid,
+      branch: sanitizeBranchId(branch),
+      modality,
+      year: Math.trunc(year),
+      monthIndex: Math.trunc(monthIndex),
+      scopeKey: buildScopeKey(modality, Math.trunc(year)),
+      concept: cleanConcept,
+      dailyAmounts: sanitizeDailyMap(expense.dailyAmounts),
+      order: Math.max(0, order),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateExpenseDoc(
+  uid: string,
+  expenseId: string,
+  patch: {
+    concept?: string;
+    dailyAmounts?: Record<number, number>;
+    order?: number;
+  }
+): Promise<void> {
+  const path = `users/${uid}/expenses/${expenseId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.concept !== undefined) {
+      const cleanConcept = patch.concept.trim().slice(0, 200);
+      if (!cleanConcept) return;
+      payload.concept = cleanConcept;
+    }
+    if (patch.dailyAmounts !== undefined) {
+      payload.dailyAmounts = sanitizeDailyMap(patch.dailyAmounts);
+    }
+    if (patch.order !== undefined) {
+      payload.order = Math.max(0, patch.order);
+    }
+    await updateDoc(doc(db, 'users', uid, 'expenses', expenseId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteExpenseDoc(uid: string, expenseId: string): Promise<void> {
+  const path = `users/${uid}/expenses/${expenseId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'expenses', expenseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createEvidenceDoc(
+  uid: string,
+  evidence: Omit<EvidenceRecord, 'ownerId'>
+): Promise<void> {
+  const path = `users/${uid}/evidences/${evidence.id}`;
+  if (!isValidEvidenceDataUrl(evidence.dataUrl)) {
+    throw new Error('Archivo de evidencia inválido o demasiado pesado.');
+  }
+  const cleanFileName = evidence.fileName.trim().slice(0, 140) || 'comprobante';
+  const safeSize = Math.min(1_000_000, Math.max(1, Math.trunc(evidence.sizeBytes)));
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'evidences', evidence.id), {
+      ownerId: uid,
+      branch: sanitizeBranchId(evidence.branch),
+      movementId: evidence.movementId.trim().slice(0, 128),
+      fileName: cleanFileName,
+      mimeType: evidence.mimeType,
+      sizeBytes: safeSize,
+      dataUrl: evidence.dataUrl,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function getEvidenceDoc(
+  uid: string,
+  evidenceId: string
+): Promise<EvidenceRecord | null> {
+  const path = `users/${uid}/evidences/${evidenceId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'evidences', evidenceId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      id: snap.id,
+      ownerId: String(data.ownerId ?? uid),
+      branch: sanitizeBranchId(data.branch),
+      movementId: String(data.movementId ?? ''),
+      fileName: String(data.fileName ?? 'comprobante'),
+      mimeType: String(data.mimeType ?? ''),
+      sizeBytes: Number(data.sizeBytes ?? 0),
+      dataUrl: String(data.dataUrl ?? ''),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function deleteEvidenceDoc(uid: string, evidenceId: string): Promise<void> {
+  if (!evidenceId) return;
+  const path = `users/${uid}/evidences/${evidenceId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'evidences', evidenceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createMovementDoc(
+  uid: string,
+  movement: Omit<MovementRecord, 'ownerId'>
+): Promise<void> {
+  const path = `users/${uid}/movements/${movement.id}`;
+  const cleanSubject = movement.subject.trim().slice(0, 200);
+  const safeAmount = roundCurrency(movement.amount);
+  if (!cleanSubject || safeAmount <= 0) return;
+
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    branch: sanitizeBranchId(movement.branch),
+    type: movement.type,
+    modality: movement.modality,
+    year: Math.trunc(movement.year),
+    monthIndex: Math.trunc(movement.monthIndex),
+    day: Math.min(31, Math.max(1, Math.trunc(movement.day))),
+    dateLabel: movement.dateLabel.trim().slice(0, 20),
+    timeLabel: movement.timeLabel.trim().slice(0, 20),
+    recordedAtMs: Math.max(1, Math.trunc(movement.recordedAtMs)),
+    subject: cleanSubject,
+    amount: safeAmount,
+    receiptNumber: (movement.receiptNumber ?? '').trim().slice(0, 40),
+    studentId: (movement.studentId ?? '').trim().slice(0, 128),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (movement.paymentMethod) {
+    payload.paymentMethod = movement.paymentMethod;
+  }
+  if (movement.recordedBy && movement.recordedBy.trim()) {
+    payload.recordedBy = movement.recordedBy.trim().slice(0, 120);
+  }
+  if (movement.evidenceId && movement.evidenceId.trim()) {
+    payload.evidenceId = movement.evidenceId.trim().slice(0, 128);
+  }
+  if (movement.evidenceName && movement.evidenceName.trim()) {
+    payload.evidenceName = movement.evidenceName.trim().slice(0, 140);
+  }
+  if (movement.evidenceMimeType && movement.evidenceMimeType.trim()) {
+    payload.evidenceMimeType = movement.evidenceMimeType.trim().slice(0, 80);
+  }
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'movements', movement.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMovementDoc(
+  uid: string,
+  movementId: string,
+  patch: {
+    amount?: number;
+    receiptNumber?: string;
+    paymentMethod?: PaymentMethod;
+    subject?: string;
+  }
+): Promise<void> {
+  const path = `users/${uid}/movements/${movementId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.amount !== undefined) {
+      const safeAmount = roundCurrency(patch.amount);
+      if (safeAmount <= 0) return;
+      payload.amount = safeAmount;
+    }
+    if (patch.receiptNumber !== undefined) {
+      payload.receiptNumber = patch.receiptNumber.trim().slice(0, 40);
+    }
+    if (patch.paymentMethod !== undefined) {
+      payload.paymentMethod = patch.paymentMethod;
+    }
+    if (patch.subject !== undefined) {
+      const cleanSubject = patch.subject.trim().slice(0, 200);
+      if (!cleanSubject) return;
+      payload.subject = cleanSubject;
+    }
+    await updateDoc(doc(db, 'users', uid, 'movements', movementId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteMovementDoc(
+  uid: string,
+  movementId: string,
+  evidenceId?: string
+): Promise<void> {
+  const path = `users/${uid}/movements/${movementId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'movements', movementId));
+    if (evidenceId) {
+      await deleteDoc(doc(db, 'users', uid, 'evidences', evidenceId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createStaffUserDoc(
+  uid: string,
+  staff: Omit<StaffUserRecord, 'ownerId'>
+): Promise<void> {
+  const path = `users/${uid}/staffUsers/${staff.id}`;
+  const cleanName = staff.fullName.trim().slice(0, 120);
+  const cleanUsername = staff.usernameOrEmail.trim().slice(0, 120);
+  if (!cleanName || !cleanUsername || !staff.pinSalt || !staff.pinHash) return;
+
+  const cleanRole = sanitizeUserRole(staff.role);
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    fullName: cleanName,
+    usernameOrEmail: cleanUsername,
+    role: cleanRole,
+    pinSalt: staff.pinSalt.slice(0, 64),
+    pinHash: staff.pinHash.slice(0, 128),
+    active: Boolean(staff.active),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (cleanRole !== 'ADMINISTRADOR') {
+    payload.assignedBranch = sanitizeBranchId(staff.assignedBranch);
+  }
+
+  try {
+    await setDoc(doc(db, 'users', uid, 'staffUsers', staff.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStaffUserDoc(
+  uid: string,
+  staffId: string,
+  patch: {
+    fullName?: string;
+    usernameOrEmail?: string;
+    role?: UserRole;
+    assignedBranch?: BranchId;
+    pinSalt?: string;
+    pinHash?: string;
+    active?: boolean;
+  }
+): Promise<void> {
+  const path = `users/${uid}/staffUsers/${staffId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.fullName !== undefined) {
+      const clean = patch.fullName.trim().slice(0, 120);
+      if (!clean) return;
+      payload.fullName = clean;
+    }
+    if (patch.usernameOrEmail !== undefined) {
+      const clean = patch.usernameOrEmail.trim().slice(0, 120);
+      if (!clean) return;
+      payload.usernameOrEmail = clean;
+    }
+    if (patch.role !== undefined) {
+      const cleanRole = sanitizeUserRole(patch.role);
+      payload.role = cleanRole;
+      if (cleanRole !== 'ADMINISTRADOR' && patch.assignedBranch === undefined) {
+        payload.assignedBranch = DEFAULT_BRANCH;
+      }
+    }
+    if (patch.assignedBranch !== undefined) {
+      payload.assignedBranch = sanitizeBranchId(patch.assignedBranch);
+    }
+    if (patch.pinSalt !== undefined && patch.pinHash !== undefined) {
+      payload.pinSalt = patch.pinSalt.slice(0, 64);
+      payload.pinHash = patch.pinHash.slice(0, 128);
+    }
+    if (patch.active !== undefined) {
+      payload.active = Boolean(patch.active);
+    }
+    await updateDoc(doc(db, 'users', uid, 'staffUsers', staffId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStaffUserDoc(uid: string, staffId: string): Promise<void> {
+  const path = `users/${uid}/staffUsers/${staffId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'staffUsers', staffId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearAllUserDocs(uid: string): Promise<void> {
+  const stuPath = `users/${uid}/students`;
+  const expPath = `users/${uid}/expenses`;
+  const movPath = `users/${uid}/movements`;
+  const evPath = `users/${uid}/evidences`;
+  try {
+    const [stuSnap, expSnap, movSnap, evSnap] = await Promise.all([
+      getDocs(query(collection(db, 'users', uid, 'students'), where('ownerId', '==', uid), limit(2000))),
+      getDocs(query(collection(db, 'users', uid, 'expenses'), where('ownerId', '==', uid), limit(1200))),
+      getDocs(query(collection(db, 'users', uid, 'movements'), where('ownerId', '==', uid), limit(2000))),
+      getDocs(query(collection(db, 'users', uid, 'evidences'), where('ownerId', '==', uid), limit(2000))),
+    ]);
+
+    const refs = [
+      ...stuSnap.docs.map((d) => d.ref),
+      ...expSnap.docs.map((d) => d.ref),
+      ...movSnap.docs.map((d) => d.ref),
+      ...evSnap.docs.map((d) => d.ref),
+    ];
+    const chunkSize = 400;
+    for (let i = 0; i < refs.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const ref of refs.slice(i, i + chunkSize)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${stuPath} | ${expPath} | ${movPath} | ${evPath}`);
+  }
+}
+
+export async function restoreBackupToFirestore(
+  uid: string,
+  parsedBackup: Partial<ClubStoreData> & { years?: Record<number, YearLedgerData> },
+  fallbackModality: Modality,
+  fallbackBranch: BranchId = DEFAULT_BRANCH
+): Promise<void> {
+  await clearAllUserDocs(uid);
+
+  const modalitiesToWrite: Record<Modality, Record<number, YearLedgerData>> = {
+    ACADEMIA: {},
+    VACACIONES: {},
+  };
+
+  if (parsedBackup.modalities) {
+    if (parsedBackup.modalities.ACADEMIA) {
+      modalitiesToWrite.ACADEMIA = parsedBackup.modalities.ACADEMIA;
+    }
+    if (parsedBackup.modalities.VACACIONES) {
+      modalitiesToWrite.VACACIONES = parsedBackup.modalities.VACACIONES;
+    }
+  } else if (parsedBackup.years) {
+    modalitiesToWrite[fallbackModality] = parsedBackup.years;
+  }
+
+  const writeItems: Array<() => { ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+
+  (['ACADEMIA', 'VACACIONES'] as const).forEach((modality) => {
+    const yearsMap = modalitiesToWrite[modality] || {};
+    Object.entries(yearsMap).forEach(([yearStr, yearLedger]) => {
+      const year = Math.trunc(Number(yearStr));
+      if (!Number.isFinite(year) || year < 2000 || year > 2100) return;
+
+      for (let m = 0; m < 12; m++) {
+        const monthLedger = yearLedger?.[m];
+        if (!monthLedger) continue;
+
+        (monthLedger.students || []).forEach((stu, idx) => {
+          const cleanName = (stu.fullName || '').trim().slice(0, 120);
+          if (!cleanName) return;
+          const docId = generateId('stu');
+          const branch = sanitizeBranchId(stu.branch ?? fallbackBranch);
+          writeItems.push(() => ({
+            ref: doc(db, 'users', uid, 'students', docId),
+            data: {
+              ownerId: uid,
+              branch,
+              modality,
+              year,
+              monthIndex: m,
+              scopeKey: buildScopeKey(modality, year),
+              boleta: (stu.boleta || '').trim().slice(0, 40),
+              fullName: cleanName,
+              pension: Math.max(0, roundCurrency(Number(stu.pension || 0))),
+              dailyPayments: sanitizeDailyMap(stu.dailyPayments),
+              order: typeof stu.order === 'number' ? stu.order : idx + 1,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          }));
+        });
+
+        (monthLedger.expenses || []).forEach((exp, idx) => {
+          const cleanConcept = (exp.concept || '').trim().slice(0, 200);
+          if (!cleanConcept) return;
+          const docId = generateId('exp');
+          const branch = sanitizeBranchId(exp.branch ?? fallbackBranch);
+          writeItems.push(() => ({
+            ref: doc(db, 'users', uid, 'expenses', docId),
+            data: {
+              ownerId: uid,
+              branch,
+              modality,
+              year,
+              monthIndex: m,
+              scopeKey: buildScopeKey(modality, year),
+              concept: cleanConcept,
+              dailyAmounts: sanitizeDailyMap(exp.dailyAmounts),
+              order: typeof exp.order === 'number' ? exp.order : idx + 1,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            },
+          }));
+        });
+      }
+    });
+  });
+
+  if (Array.isArray(parsedBackup.movements)) {
+    parsedBackup.movements.forEach((mov) => {
+      const cleanSubject = (mov.subject || '').trim().slice(0, 200);
+      const safeAmount = roundCurrency(Number(mov.amount || 0));
+      const year = Math.trunc(Number(mov.year));
+      const monthIndex = Math.trunc(Number(mov.monthIndex));
+      const day = Math.trunc(Number(mov.day));
+      if (
+        !cleanSubject ||
+        safeAmount <= 0 ||
+        !Number.isFinite(year) ||
+        year < 2000 ||
+        year > 2100 ||
+        monthIndex < 0 ||
+        monthIndex > 11 ||
+        day < 1 ||
+        day > 31
+      ) {
+        return;
+      }
+      const docId = generateId('mov');
+      const pm = sanitizePaymentMethod(mov.paymentMethod);
+      const rb = typeof mov.recordedBy === 'string' ? mov.recordedBy.trim().slice(0, 120) : '';
+      const branch = sanitizeBranchId(mov.branch ?? fallbackBranch);
+      writeItems.push(() => {
+        const movData: Record<string, unknown> = {
+          ownerId: uid,
+          branch,
+          type: mov.type === 'EGRESO' ? 'EGRESO' : 'INGRESO',
+          modality: mov.modality === 'VACACIONES' ? 'VACACIONES' : 'ACADEMIA',
+          year,
+          monthIndex,
+          day,
+          dateLabel: String(mov.dateLabel || '').slice(0, 20) || '01/01/2027',
+          timeLabel: String(mov.timeLabel || '').slice(0, 20) || '12:00 PM',
+          recordedAtMs: Math.max(1, Math.trunc(Number(mov.recordedAtMs || Date.now()))),
+          subject: cleanSubject,
+          amount: safeAmount,
+          receiptNumber: String(mov.receiptNumber || '').trim().slice(0, 40),
+          studentId: String(mov.studentId || '').trim().slice(0, 128),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (pm) movData.paymentMethod = pm;
+        if (rb) movData.recordedBy = rb;
+        return {
+          ref: doc(db, 'users', uid, 'movements', docId),
+          data: movData,
+        };
+      });
+    });
+  }
+
+  const path = `users/${uid}/students`;
+  try {
+    const chunkSize = 400;
+    for (let i = 0; i < writeItems.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      for (const mk of writeItems.slice(i, i + chunkSize)) {
+        const { ref, data } = mk();
+        batch.set(ref, data);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

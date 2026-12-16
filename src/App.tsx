@@ -1,0 +1,1291 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  reauthenticateWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { auth, googleProvider } from './firebase/config';
+import type {
+  ActiveTab,
+  BranchFilter,
+  BranchId,
+  ClubStoreData,
+  EvidenceDraft,
+  ExpenseRow,
+  Modality,
+  MonthIndex,
+  MovementRecord,
+  MovementType,
+  PaymentMethod,
+  StaffUserRecord,
+  StudentPaymentRow,
+} from './types/club';
+import {
+  DEFAULT_LOGO_PATH,
+  DEFAULT_MODALITY,
+  DEFAULT_YEAR,
+  generateId,
+  loadLocalLogo,
+  saveLocalLogo,
+} from './data/storage';
+import {
+  buildModalitiesTree,
+  clearAllUserDocs,
+  createEvidenceDoc,
+  createExpenseDoc,
+  createMovementDoc,
+  createStaffUserDoc,
+  createStudentDoc,
+  createStudentsBatch,
+  deleteExpenseDoc,
+  deleteMovementDoc,
+  deleteStaffUserDoc,
+  deleteStudentDoc,
+  ensureUserProfile,
+  restoreBackupToFirestore,
+  subscribeUserCollections,
+  updateExpenseDoc,
+  updateMovementDoc,
+  updateStaffUserDoc,
+  updateStudentDoc,
+  updateUserProfilePreferences,
+  type FirestoreExpenseDoc,
+  type FirestoreStudentDoc,
+} from './data/firestoreService';
+import {
+  DEFAULT_BRANCH,
+  getBranchFilterLabel,
+  getBranchLabel,
+  sanitizeBranchFilter,
+  sanitizeBranchId,
+} from './utils/branches';
+import { createEmptyMonthLedger } from './utils/calculations';
+import {
+  formatDateLabel,
+  formatExactTimeLabel,
+  formatSoles,
+  MONTH_NAMES,
+  roundCurrency,
+} from './utils/calendar';
+import { ClubHeader, type CloudSyncStatus } from './components/ClubHeader';
+import { MonthlyView } from './components/MonthlyView';
+import { AnnualSummaryView } from './components/AnnualSummaryView';
+import { MovementHistoryView } from './components/MovementHistoryView';
+import { LoginScreen } from './components/LoginScreen';
+import { EvidencePreviewModal } from './components/EvidenceComponents';
+import {
+  SwitchOperatorModal,
+  UsersManagementModal,
+  type ActiveOperatorInfo,
+} from './components/UserPermissionsModal';
+import { exportClubYearToExcel } from './utils/excelExport';
+
+const ACTIVE_STAFF_SESSION_KEY = 'club_voleibol_active_staff_id';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [profileReady, setProfileReady] = useState(false);
+
+  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_YEAR);
+  const [selectedModality, setSelectedModality] =
+    useState<Modality>(DEFAULT_MODALITY);
+  const [selectedBranch, setSelectedBranch] =
+    useState<BranchFilter>(DEFAULT_BRANCH);
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(() => loadLocalLogo());
+
+  // Always start on ENERO (0) when opening the app
+  const [activeTab, setActiveTab] = useState<ActiveTab>(0);
+
+  const [studentDocs, setStudentDocs] = useState<FirestoreStudentDoc[]>([]);
+  const [expenseDocs, setExpenseDocs] = useState<FirestoreExpenseDoc[]>([]);
+  const [movementDocs, setMovementDocs] = useState<MovementRecord[]>([]);
+  const [staffUsers, setStaffUsers] = useState<StaffUserRecord[]>([]);
+  const [staffUsersLoaded, setStaffUsersLoaded] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState<CloudSyncStatus>('saved');
+
+  const [activeStaffId, setActiveStaffId] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem(ACTIVE_STAFF_SESSION_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [switchOperatorModalOpen, setSwitchOperatorModalOpen] = useState(false);
+  const [previewEvidenceMovement, setPreviewEvidenceMovement] =
+    useState<MovementRecord | null>(null);
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [jumpToTodaySignal, setJumpToTodaySignal] = useState(0);
+
+  const pendingWritesRef = useRef(0);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
+
+  // Auth Readiness Gate
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+      if (!firebaseUser) {
+        setProfileReady(false);
+        setStudentDocs([]);
+        setExpenseDocs([]);
+        setMovementDocs([]);
+        setStaffUsers([]);
+        setStaffUsersLoaded(false);
+        setActiveStaffId(null);
+        setPreviewEvidenceMovement(null);
+        try {
+          window.sessionStorage.removeItem(ACTIVE_STAFF_SESSION_KEY);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Ensure parent user document exists & load preferences
+  useEffect(() => {
+    if (!authReady || !user) return;
+    let cancelled = false;
+    setProfileReady(false);
+
+    ensureUserProfile(user.uid)
+      .then((prefs) => {
+        if (cancelled) return;
+        setSelectedYear(prefs.selectedYear || DEFAULT_YEAR);
+        setSelectedModality(prefs.selectedModality || DEFAULT_MODALITY);
+        setSelectedBranch(sanitizeBranchFilter(prefs.selectedBranch));
+        setActiveTab(0);
+        setProfileReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCloudStatus('error');
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user]);
+
+  // Clear invalid/inactive activeStaffId once staff list finishes loading
+  useEffect(() => {
+    if (!staffUsersLoaded || !activeStaffId) return;
+    const found = staffUsers.find((s) => s.id === activeStaffId && s.active);
+    if (!found) {
+      setActiveStaffId(null);
+      try {
+        window.sessionStorage.removeItem(ACTIVE_STAFF_SESSION_KEY);
+      } catch {
+        // ignore
+      }
+    }
+  }, [staffUsersLoaded, activeStaffId, staffUsers]);
+
+  const activeOperator: ActiveOperatorInfo = useMemo(() => {
+    if (activeStaffId) {
+      const found = staffUsers.find((s) => s.id === activeStaffId && s.active);
+      if (found) {
+        return {
+          id: found.id,
+          fullName: found.fullName,
+          usernameOrEmail: found.usernameOrEmail,
+          role: found.role,
+          assignedBranch:
+            found.role === 'ADMINISTRADOR'
+              ? undefined
+              : sanitizeBranchId(found.assignedBranch),
+          isPrimaryOwner: false,
+        };
+      }
+    }
+    return {
+      id: user?.uid ?? 'admin',
+      fullName: user?.displayName || user?.email || 'Administrador Principal',
+      usernameOrEmail: user?.email || '',
+      role: 'ADMINISTRADOR',
+      isPrimaryOwner: true,
+    };
+  }, [activeStaffId, staffUsers, user]);
+
+  const pendingStaffResolve = Boolean(activeStaffId && !staffUsersLoaded);
+
+  const isAdmin = !pendingStaffResolve && activeOperator.role === 'ADMINISTRADOR';
+  const canEdit = !pendingStaffResolve && activeOperator.role !== 'SOLO_VISTA';
+  const lockedBranch: BranchId | null = useMemo(() => {
+    if (pendingStaffResolve) return null;
+    if (activeOperator.role === 'ADMINISTRADOR') return null;
+    return sanitizeBranchId(activeOperator.assignedBranch);
+  }, [pendingStaffResolve, activeOperator.role, activeOperator.assignedBranch]);
+
+  const effectiveBranchFilter: BranchFilter = lockedBranch ?? selectedBranch;
+
+  // Real-time Firestore subscriptions (gated on authReady + profileReady + user.uid + lockedBranch)
+  useEffect(() => {
+    if (!authReady || !profileReady || !user) return;
+
+    const unsubscribe = subscribeUserCollections(
+      user.uid,
+      lockedBranch,
+      (students) => {
+        if (pendingStaffResolve) return;
+        setStudentDocs(students);
+      },
+      (expenses) => {
+        if (pendingStaffResolve) return;
+        setExpenseDocs(expenses);
+      },
+      (movements) => {
+        if (pendingStaffResolve) return;
+        setMovementDocs(movements);
+      },
+      (staff) => {
+        setStaffUsers(staff);
+        setStaffUsersLoaded(true);
+      }
+    );
+
+    return unsubscribe;
+  }, [authReady, profileReady, user, lockedBranch, pendingStaffResolve]);
+
+  const selectStaffOperator = useCallback(
+    (staff: StaffUserRecord) => {
+      setStudentDocs([]);
+      setExpenseDocs([]);
+      setMovementDocs([]);
+      setPreviewEvidenceMovement(null);
+      setActiveStaffId(staff.id);
+      if (staff.role !== 'ADMINISTRADOR') {
+        setSelectedBranch(sanitizeBranchId(staff.assignedBranch));
+      }
+      try {
+        window.sessionStorage.setItem(ACTIVE_STAFF_SESSION_KEY, staff.id);
+      } catch {
+        // ignore
+      }
+      const branchDesc =
+        staff.role === 'ADMINISTRADOR'
+          ? 'Todas las sedes'
+          : getBranchLabel(staff.assignedBranch);
+      showToast(`Operador activo: ${staff.fullName} (${branchDesc})`);
+    },
+    [showToast]
+  );
+
+  const restorePrimaryAdmin = useCallback(async () => {
+    if (!user) return;
+    await reauthenticateWithPopup(user, googleProvider);
+    setPreviewEvidenceMovement(null);
+    setActiveStaffId(null);
+    try {
+      window.sessionStorage.removeItem(ACTIVE_STAFF_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    showToast('Sesión restaurada como Administrador Principal');
+  }, [showToast, user]);
+
+  const runCloudWrite = useCallback(async (task: () => Promise<void>) => {
+    pendingWritesRef.current += 1;
+    setCloudStatus('saving');
+    try {
+      await task();
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      if (pendingWritesRef.current === 0) {
+        setCloudStatus('saved');
+      }
+    } catch (err) {
+      pendingWritesRef.current = Math.max(0, pendingWritesRef.current - 1);
+      setCloudStatus('error');
+      throw err;
+    }
+  }, []);
+
+  const modalities = useMemo(
+    () =>
+      buildModalitiesTree(
+        studentDocs,
+        expenseDocs,
+        selectedYear,
+        effectiveBranchFilter
+      ),
+    [studentDocs, expenseDocs, selectedYear, effectiveBranchFilter]
+  );
+
+  const activeYearsData = modalities[selectedModality];
+  const activeYearData = activeYearsData[selectedYear];
+
+  const branchYearDataMap = useMemo(() => {
+    if (effectiveBranchFilter !== 'ALL') return undefined;
+    return {
+      SAN_MIGUEL: buildModalitiesTree(
+        studentDocs,
+        expenseDocs,
+        selectedYear,
+        'SAN_MIGUEL'
+      )[selectedModality][selectedYear],
+      REBAZA_ACOSTA: buildModalitiesTree(
+        studentDocs,
+        expenseDocs,
+        selectedYear,
+        'REBAZA_ACOSTA'
+      )[selectedModality][selectedYear],
+      HUAYCAN: buildModalitiesTree(
+        studentDocs,
+        expenseDocs,
+        selectedYear,
+        'HUAYCAN'
+      )[selectedModality][selectedYear],
+    };
+  }, [effectiveBranchFilter, studentDocs, expenseDocs, selectedYear, selectedModality]);
+
+  const handleYearChange = (newYear: number) => {
+    setSelectedYear(newYear);
+    // Always select ENERO (0) when changing year
+    setActiveTab(0);
+    if (user && isAdmin) {
+      void runCloudWrite(() =>
+        updateUserProfilePreferences(user.uid, { selectedYear: newYear })
+      );
+    }
+  };
+
+  const handleModalityChange = (newModality: Modality) => {
+    setSelectedModality(newModality);
+    if (user && isAdmin) {
+      void runCloudWrite(() =>
+        updateUserProfilePreferences(user.uid, { selectedModality: newModality })
+      );
+    }
+  };
+
+  const handleBranchChange = (newBranch: BranchFilter) => {
+    if (!isAdmin) return;
+    const safe = sanitizeBranchFilter(newBranch);
+    setSelectedBranch(safe);
+    if (user) {
+      void runCloudWrite(() =>
+        updateUserProfilePreferences(user.uid, { selectedBranch: safe })
+      );
+    }
+  };
+
+  const handleLogoChange = (dataUrl: string | null) => {
+    if (!canEdit) return;
+    setLogoDataUrl(dataUrl);
+    saveLocalLogo(dataUrl);
+    showToast(dataUrl ? 'Logo del club actualizado' : 'Logo predeterminado restaurado');
+  };
+
+  const recordMovement = useCallback(
+    (params: {
+      branch: BranchId;
+      type: MovementType;
+      modality: Modality;
+      year: number;
+      monthIndex: MonthIndex;
+      day: number;
+      subject: string;
+      amount: number;
+      receiptNumber?: string;
+      studentId?: string;
+      paymentMethod?: PaymentMethod;
+      evidence?: EvidenceDraft;
+    }) => {
+      if (!user) return;
+      const cleanAmount = roundCurrency(params.amount);
+      if (cleanAmount <= 0) return;
+
+      const safeBranch = lockedBranch ?? sanitizeBranchId(params.branch);
+      const now = new Date();
+      const movementId = generateId('mov');
+
+      let evidenceId = '';
+      let evidenceName = '';
+      let evidenceMimeType = '';
+
+      if (params.evidence) {
+        evidenceId = generateId('ev');
+        evidenceName = params.evidence.fileName;
+        evidenceMimeType = params.evidence.mimeType;
+        const ev = params.evidence;
+        void runCloudWrite(() =>
+          createEvidenceDoc(user.uid, {
+            id: evidenceId,
+            branch: safeBranch,
+            movementId,
+            fileName: ev.fileName,
+            mimeType: ev.mimeType,
+            sizeBytes: ev.sizeBytes,
+            dataUrl: ev.dataUrl,
+          })
+        );
+      }
+
+      const movement: Omit<MovementRecord, 'ownerId'> = {
+        id: movementId,
+        branch: safeBranch,
+        type: params.type,
+        modality: params.modality,
+        year: params.year,
+        monthIndex: params.monthIndex,
+        day: params.day,
+        dateLabel: formatDateLabel(params.year, params.monthIndex, params.day),
+        timeLabel: formatExactTimeLabel(now),
+        recordedAtMs: now.getTime(),
+        subject: params.subject.trim().slice(0, 200),
+        amount: cleanAmount,
+        receiptNumber: (params.receiptNumber ?? '').trim().slice(0, 40),
+        studentId: (params.studentId ?? '').trim().slice(0, 128),
+        paymentMethod: params.paymentMethod ?? 'Efectivo',
+        recordedBy: activeOperator.fullName,
+        ...(evidenceId
+          ? {
+              evidenceId,
+              evidenceName,
+              evidenceMimeType,
+            }
+          : {}),
+      };
+      void runCloudWrite(() => createMovementDoc(user.uid, movement));
+    },
+    [activeOperator.fullName, lockedBranch, runCloudWrite, user]
+  );
+
+  const handleExportExcel = async () => {
+    setIsExporting(true);
+    try {
+      await exportClubYearToExcel(
+        selectedYear,
+        activeYearData,
+        selectedModality,
+        movementDocs,
+        effectiveBranchFilter
+      );
+      showToast(
+        `Excel ${selectedModality} (${getBranchFilterLabel(
+          effectiveBranchFilter
+        )}) ${selectedYear} descargado`
+      );
+    } catch {
+      showToast('No se pudo generar el archivo Excel');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportJsonBackup = () => {
+    if (!isAdmin) return;
+    const backupPayload: ClubStoreData = {
+      clubName: 'CLUB DE VOLEIBOL DE ALTO RENDIMIENTO',
+      logoDataUrl,
+      selectedYear,
+      selectedModality,
+      selectedBranch: effectiveBranchFilter,
+      modalities,
+      movements: movementDocs,
+      updatedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(backupPayload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Respaldo_Club_Voleibol_${selectedYear}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('Copia de seguridad (.json) descargada');
+  };
+
+  const handleImportJsonBackup = (file: File) => {
+    if (!user || !isAdmin) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Partial<ClubStoreData>;
+        if (!parsed || typeof parsed !== 'object' || (!parsed.modalities && !('years' in parsed))) {
+          showToast('El archivo seleccionado no es válido');
+          return;
+        }
+        if (parsed.logoDataUrl !== undefined) {
+          setLogoDataUrl(parsed.logoDataUrl ?? null);
+          saveLocalLogo(parsed.logoDataUrl ?? null);
+        }
+        const fallbackBranch =
+          effectiveBranchFilter === 'ALL' ? DEFAULT_BRANCH : effectiveBranchFilter;
+        void runCloudWrite(async () => {
+          await restoreBackupToFirestore(
+            user.uid,
+            parsed,
+            selectedModality,
+            fallbackBranch
+          );
+          showToast('Copia de seguridad restaurada en la nube ✓');
+        });
+      } catch {
+        showToast('Error al leer el archivo de respaldo');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmClearAll = async () => {
+    if (!user || !isAdmin) return;
+    setConfirmClearOpen(false);
+    await runCloudWrite(() => clearAllUserDocs(user.uid));
+    showToast('Todos los registros han sido vaciados');
+  };
+
+  const handleJumpToToday = useCallback(() => {
+    const now = new Date();
+    const todayYear = now.getFullYear();
+    const todayMonth = now.getMonth() as MonthIndex;
+
+    if (todayYear !== selectedYear) {
+      setSelectedYear(todayYear);
+      if (user && isAdmin) {
+        void runCloudWrite(() =>
+          updateUserProfilePreferences(user.uid, { selectedYear: todayYear })
+        );
+      }
+    }
+    setActiveTab(todayMonth);
+    setJumpToTodaySignal((c) => c + 1);
+  }, [isAdmin, runCloudWrite, selectedYear, user]);
+
+  const handleSaveQuickPayment = useCallback(
+    ({
+      targetBranch,
+      targetYear,
+      targetMonthIndex,
+      day,
+      studentId,
+      studentName,
+      pension,
+      amount,
+      receiptNumber,
+      paymentMethod,
+      evidence,
+    }: {
+      targetBranch: BranchId;
+      targetYear: number;
+      targetMonthIndex: MonthIndex;
+      day: number;
+      studentId?: string;
+      studentName: string;
+      pension: number;
+      amount: number;
+      receiptNumber: string;
+      paymentMethod: PaymentMethod;
+      evidence?: EvidenceDraft;
+    }) => {
+      if (!user || !canEdit) return;
+
+      const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
+      const targetMonthStudents =
+        modalities[selectedModality][targetYear]?.[targetMonthIndex]?.students ?? [];
+
+      const normalizedName = studentName.trim().toLowerCase();
+      const existing = targetMonthStudents.find(
+        (s) =>
+          sanitizeBranchId(s.branch) === safeBranch &&
+          ((studentId && s.id === studentId) ||
+            s.fullName.trim().toLowerCase() === normalizedName)
+      );
+
+      let linkedStudentId = existing?.id ?? '';
+
+      if (existing) {
+        const prevAmount = existing.dailyPayments[day] || 0;
+        const nextAmount = roundCurrency(prevAmount + amount);
+        const nextDaily = {
+          ...existing.dailyPayments,
+          [day]: nextAmount,
+        };
+        void runCloudWrite(() =>
+          updateStudentDoc(user.uid, existing.id, { dailyPayments: nextDaily })
+        );
+      } else {
+        const newId = generateId('stu');
+        linkedStudentId = newId;
+        const newStudent: StudentPaymentRow = {
+          id: newId,
+          branch: safeBranch,
+          boleta: '',
+          fullName: studentName,
+          pension,
+          dailyPayments: { [day]: roundCurrency(amount) },
+        };
+        const maxOrder = targetMonthStudents.reduce(
+          (acc, s) => Math.max(acc, s.order ?? 0),
+          targetMonthStudents.length
+        );
+        void runCloudWrite(() =>
+          createStudentDoc(
+            user.uid,
+            safeBranch,
+            selectedModality,
+            targetYear,
+            targetMonthIndex,
+            newStudent,
+            maxOrder + 1
+          )
+        );
+      }
+
+      if (selectedYear !== targetYear) {
+        setSelectedYear(targetYear);
+        if (isAdmin) {
+          void runCloudWrite(() =>
+            updateUserProfilePreferences(user.uid, { selectedYear: targetYear })
+          );
+        }
+      }
+      if (activeTab !== targetMonthIndex) {
+        setActiveTab(targetMonthIndex);
+      }
+
+      recordMovement({
+        branch: safeBranch,
+        type: 'INGRESO',
+        modality: selectedModality,
+        year: targetYear,
+        monthIndex: targetMonthIndex,
+        day,
+        subject: studentName,
+        amount,
+        receiptNumber,
+        studentId: linkedStudentId,
+        paymentMethod,
+        evidence,
+      });
+
+      const receiptPart = receiptNumber ? ` · Boleta ${receiptNumber}` : '';
+      const evPart = evidence ? ' · Con evidencia adjunta' : '';
+      showToast(
+        `Pago (${paymentMethod}) de ${formatSoles(amount)} registrado a ${studentName}${receiptPart}${evPart}`
+      );
+    },
+    [
+      activeTab,
+      canEdit,
+      isAdmin,
+      lockedBranch,
+      modalities,
+      recordMovement,
+      runCloudWrite,
+      selectedModality,
+      selectedYear,
+      showToast,
+      user,
+    ]
+  );
+
+  const monthIncomeMovements = useMemo(() => {
+    if (typeof activeTab !== 'number') return [];
+    return movementDocs.filter(
+      (m) =>
+        m.type === 'INGRESO' &&
+        m.modality === selectedModality &&
+        m.year === selectedYear &&
+        m.monthIndex === activeTab &&
+        (effectiveBranchFilter === 'ALL' ||
+          sanitizeBranchId(m.branch) === effectiveBranchFilter)
+    );
+  }, [
+    movementDocs,
+    selectedModality,
+    selectedYear,
+    activeTab,
+    effectiveBranchFilter,
+  ]);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-sm font-medium text-slate-600">
+          Conectando con la nube...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen />;
+  }
+
+  if (!profileReady || pendingStaffResolve) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="text-sm font-medium text-slate-600">
+          Sincronizando datos de {selectedModality}...
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col relative">
+      {/* Subtle Centered Club Logo Watermark */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-[25] pointer-events-none flex items-center justify-center overflow-hidden"
+      >
+        <img
+          src={logoDataUrl || DEFAULT_LOGO_PATH}
+          alt=""
+          className="w-[320px] h-[320px] sm:w-[440px] sm:h-[440px] object-contain opacity-[0.06] mix-blend-multiply select-none"
+        />
+      </div>
+
+      <ClubHeader
+        selectedYear={selectedYear}
+        onYearChange={handleYearChange}
+        selectedModality={selectedModality}
+        onModalityChange={handleModalityChange}
+        selectedBranch={effectiveBranchFilter}
+        onBranchChange={handleBranchChange}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        logoDataUrl={logoDataUrl}
+        onLogoChange={handleLogoChange}
+        onExportExcel={handleExportExcel}
+        isExporting={isExporting}
+        onExportJsonBackup={handleExportJsonBackup}
+        onImportJsonBackup={handleImportJsonBackup}
+        onClearAllData={() => {
+          if (isAdmin) setConfirmClearOpen(true);
+        }}
+        cloudStatus={cloudStatus}
+        userEmail={user.email}
+        activeOperator={activeOperator}
+        onOpenUsersManagement={() => {
+          if (isAdmin) setUsersModalOpen(true);
+        }}
+        onOpenSwitchOperator={() => setSwitchOperatorModalOpen(true)}
+        onSignOut={() => void signOut(auth)}
+      />
+
+      <main className="relative z-10 flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5">
+        {activeTab === 'ANNUAL' ? (
+          <AnnualSummaryView
+            year={selectedYear}
+            modality={selectedModality}
+            selectedBranch={effectiveBranchFilter}
+            yearData={activeYearData}
+            branchYearDataMap={branchYearDataMap}
+            onSelectMonth={(m) => setActiveTab(m)}
+          />
+        ) : activeTab === 'HISTORY' ? (
+          <MovementHistoryView
+            movements={movementDocs}
+            selectedYear={selectedYear}
+            selectedModality={selectedModality}
+            selectedBranch={effectiveBranchFilter}
+            userRole={activeOperator.role}
+            onDeleteMovement={(movementId, evidenceId) => {
+              if (!isAdmin) return;
+              void runCloudWrite(() =>
+                deleteMovementDoc(user.uid, movementId, evidenceId)
+              );
+              showToast('Registro eliminado del historial');
+            }}
+            onViewEvidence={(mov) => setPreviewEvidenceMovement(mov)}
+          />
+        ) : (
+          <MonthlyView
+            year={selectedYear}
+            modality={selectedModality}
+            selectedBranch={effectiveBranchFilter}
+            monthIndex={activeTab}
+            ledger={activeYearData?.[activeTab] ?? createEmptyMonthLedger()}
+            yearsData={activeYearsData}
+            monthIncomeMovements={monthIncomeMovements}
+            userRole={activeOperator.role}
+            onUpdateStudentField={(studentId, field, value) => {
+              if (!canEdit) return;
+              void runCloudWrite(() =>
+                updateStudentDoc(user.uid, studentId, {
+                  [field]: value,
+                })
+              );
+            }}
+            onDeleteStudent={(studentId) => {
+              if (!isAdmin) return;
+              void runCloudWrite(() => deleteStudentDoc(user.uid, studentId));
+              showToast('Alumno eliminado del mes');
+            }}
+            onAddStudent={({
+              targetBranch,
+              boleta,
+              fullName,
+              pension,
+              initialYear,
+              initialMonthIndex,
+              initialDay,
+              initialAmount,
+              initialReceiptNumber,
+              initialPaymentMethod,
+              initialEvidence,
+            }) => {
+              if (!canEdit) return;
+              const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
+              const hasInit = Boolean(
+                initialDay && initialAmount && initialAmount > 0
+              );
+              const targetYear =
+                hasInit && initialYear !== undefined ? initialYear : selectedYear;
+              const targetMonthIndex =
+                hasInit && initialMonthIndex !== undefined
+                  ? initialMonthIndex
+                  : activeTab;
+
+              const targetStudents =
+                modalities[selectedModality][targetYear]?.[targetMonthIndex]
+                  ?.students ?? [];
+              const maxOrder = targetStudents.reduce(
+                (acc, s) => Math.max(acc, s.order ?? 0),
+                targetStudents.length
+              );
+              const newStudent: StudentPaymentRow = {
+                id: generateId('stu'),
+                branch: safeBranch,
+                boleta,
+                fullName,
+                pension,
+                dailyPayments:
+                  hasInit && initialDay && initialAmount
+                    ? { [initialDay]: initialAmount }
+                    : {},
+              };
+              void runCloudWrite(() =>
+                createStudentDoc(
+                  user.uid,
+                  safeBranch,
+                  selectedModality,
+                  targetYear,
+                  targetMonthIndex,
+                  newStudent,
+                  maxOrder + 1
+                )
+              );
+              if (hasInit && initialDay && initialAmount) {
+                recordMovement({
+                  branch: safeBranch,
+                  type: 'INGRESO',
+                  modality: selectedModality,
+                  year: targetYear,
+                  monthIndex: targetMonthIndex,
+                  day: initialDay,
+                  subject: fullName,
+                  amount: initialAmount,
+                  receiptNumber: initialReceiptNumber,
+                  studentId: newStudent.id,
+                  paymentMethod: initialPaymentMethod ?? 'Efectivo',
+                  evidence: initialEvidence,
+                });
+              }
+              if (selectedYear !== targetYear) {
+                setSelectedYear(targetYear);
+                if (isAdmin) {
+                  void runCloudWrite(() =>
+                    updateUserProfilePreferences(user.uid, {
+                      selectedYear: targetYear,
+                    })
+                  );
+                }
+              }
+              if (activeTab !== targetMonthIndex) {
+                setActiveTab(targetMonthIndex);
+              }
+              showToast(
+                `${fullName} agregado a ${getBranchLabel(safeBranch)} · ${selectedModality} · ${MONTH_NAMES[targetMonthIndex]}`
+              );
+            }}
+            onImportStudents={(importedList, targetBranch) => {
+              if (!canEdit) return;
+              const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
+              const currentStudents =
+                activeYearData?.[activeTab]?.students ?? [];
+              const startNum = currentStudents.length;
+              const baseOrder = currentStudents.reduce(
+                (acc, s) => Math.max(acc, s.order ?? 0),
+                startNum
+              );
+              const items = importedList.map((item, i) => ({
+                student: {
+                  id: generateId('stu'),
+                  branch: safeBranch,
+                  boleta: '',
+                  fullName: item.fullName,
+                  pension: item.pension,
+                  dailyPayments: {},
+                } as StudentPaymentRow,
+                order: baseOrder + i + 1,
+              }));
+              void runCloudWrite(() =>
+                createStudentsBatch(
+                  user.uid,
+                  safeBranch,
+                  selectedModality,
+                  selectedYear,
+                  activeTab,
+                  items
+                )
+              );
+              showToast(
+                `${importedList.length} ${
+                  importedList.length === 1 ? 'alumno importado' : 'alumnos importados'
+                } a ${getBranchLabel(safeBranch)}`
+              );
+            }}
+            onUpdateStudentInstallment={(
+              studentId,
+              movement,
+              nextAmount,
+              nextReceiptNumber,
+              nextPaymentMethod
+            ) => {
+              if (!isAdmin) return;
+              const currentStudents =
+                activeYearData?.[activeTab]?.students ?? [];
+              const target = currentStudents.find((s) => s.id === studentId);
+              if (target) {
+                const delta = roundCurrency(nextAmount - movement.amount);
+                const prevDayTotal = target.dailyPayments[movement.day] || 0;
+                const nextDayTotal = roundCurrency(Math.max(0, prevDayTotal + delta));
+                const nextDaily = { ...target.dailyPayments };
+                if (nextDayTotal <= 0) {
+                  delete nextDaily[movement.day];
+                } else {
+                  nextDaily[movement.day] = nextDayTotal;
+                }
+                void runCloudWrite(() =>
+                  updateStudentDoc(user.uid, studentId, {
+                    dailyPayments: nextDaily,
+                  })
+                );
+              }
+              void runCloudWrite(() =>
+                updateMovementDoc(user.uid, movement.id, {
+                  amount: nextAmount,
+                  receiptNumber: nextReceiptNumber,
+                  paymentMethod: nextPaymentMethod,
+                })
+              );
+              showToast('Abono, método y N° de Boleta actualizados ✓');
+            }}
+            onDeleteStudentInstallment={(studentId, movement) => {
+              if (!isAdmin) return;
+              const currentStudents =
+                activeYearData?.[activeTab]?.students ?? [];
+              const target = currentStudents.find((s) => s.id === studentId);
+              if (target) {
+                const prevDayTotal = target.dailyPayments[movement.day] || 0;
+                const nextDayTotal = roundCurrency(
+                  Math.max(0, prevDayTotal - movement.amount)
+                );
+                const nextDaily = { ...target.dailyPayments };
+                if (nextDayTotal <= 0) {
+                  delete nextDaily[movement.day];
+                } else {
+                  nextDaily[movement.day] = nextDayTotal;
+                }
+                void runCloudWrite(() =>
+                  updateStudentDoc(user.uid, studentId, {
+                    dailyPayments: nextDaily,
+                  })
+                );
+              }
+              void runCloudWrite(() =>
+                deleteMovementDoc(user.uid, movement.id, movement.evidenceId)
+              );
+              showToast('Abono eliminado del estado de cuenta');
+            }}
+            onUpdateExpenseConcept={(expenseId, concept) => {
+              if (!canEdit) return;
+              void runCloudWrite(() =>
+                updateExpenseDoc(user.uid, expenseId, { concept })
+              );
+            }}
+            onUpdateDailyExpense={(expenseId, day, amount) => {
+              if (!canEdit) return;
+              const currentExpenses =
+                activeYearData?.[activeTab]?.expenses ?? [];
+              const target = currentExpenses.find((e) => e.id === expenseId);
+              if (!target) return;
+              const prevAmount = target.dailyAmounts[day] || 0;
+              const nextDaily = { ...target.dailyAmounts };
+              if (amount <= 0) {
+                delete nextDaily[day];
+              } else {
+                nextDaily[day] = amount;
+              }
+              void runCloudWrite(() =>
+                updateExpenseDoc(user.uid, expenseId, {
+                  dailyAmounts: nextDaily,
+                })
+              );
+              const delta = roundCurrency(amount - prevAmount);
+              if (delta > 0) {
+                const expBranch =
+                  lockedBranch ?? sanitizeBranchId(target.branch);
+                recordMovement({
+                  branch: expBranch,
+                  type: 'EGRESO',
+                  modality: selectedModality,
+                  year: selectedYear,
+                  monthIndex: activeTab,
+                  day,
+                  subject: target.concept,
+                  amount: delta,
+                  paymentMethod: 'Efectivo',
+                });
+              }
+            }}
+            onDeleteExpense={(expenseId) => {
+              if (!isAdmin) return;
+              void runCloudWrite(() => deleteExpenseDoc(user.uid, expenseId));
+              showToast('Egreso eliminado');
+            }}
+            onAddExpense={({
+              targetBranch,
+              targetYear,
+              targetMonthIndex,
+              day,
+              concept,
+              amount,
+              paymentMethod,
+            }) => {
+              if (!canEdit) return;
+              const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
+              const targetExpenses =
+                modalities[selectedModality][targetYear]?.[targetMonthIndex]
+                  ?.expenses ?? [];
+              const normalizedConcept = concept.trim().toLowerCase();
+              const existingExpense = targetExpenses.find(
+                (e) =>
+                  sanitizeBranchId(e.branch) === safeBranch &&
+                  e.concept.trim().toLowerCase() === normalizedConcept
+              );
+
+              if (existingExpense) {
+                if (amount && amount > 0) {
+                  const prevAmount = existingExpense.dailyAmounts[day] || 0;
+                  const nextDaily = {
+                    ...existingExpense.dailyAmounts,
+                    [day]: roundCurrency(prevAmount + amount),
+                  };
+                  void runCloudWrite(() =>
+                    updateExpenseDoc(user.uid, existingExpense.id, {
+                      dailyAmounts: nextDaily,
+                    })
+                  );
+                }
+              } else {
+                const maxOrder = targetExpenses.reduce(
+                  (acc, e) => Math.max(acc, e.order ?? 0),
+                  targetExpenses.length
+                );
+                const newExpense: ExpenseRow = {
+                  id: generateId('exp'),
+                  branch: safeBranch,
+                  concept,
+                  dailyAmounts: amount && amount > 0 ? { [day]: amount } : {},
+                };
+                void runCloudWrite(() =>
+                  createExpenseDoc(
+                    user.uid,
+                    safeBranch,
+                    selectedModality,
+                    targetYear,
+                    targetMonthIndex,
+                    newExpense,
+                    maxOrder + 1
+                  )
+                );
+              }
+
+              if (amount && amount > 0) {
+                recordMovement({
+                  branch: safeBranch,
+                  type: 'EGRESO',
+                  modality: selectedModality,
+                  year: targetYear,
+                  monthIndex: targetMonthIndex,
+                  day,
+                  subject: concept,
+                  amount,
+                  paymentMethod,
+                });
+              }
+
+              if (selectedYear !== targetYear) {
+                setSelectedYear(targetYear);
+                if (isAdmin) {
+                  void runCloudWrite(() =>
+                    updateUserProfilePreferences(user.uid, { selectedYear: targetYear })
+                  );
+                }
+              }
+              if (activeTab !== targetMonthIndex) {
+                setActiveTab(targetMonthIndex);
+              }
+
+              showToast(
+                amount && amount > 0
+                  ? `Egreso (${paymentMethod}) de ${formatSoles(amount)} registrado en ${getBranchLabel(safeBranch)}`
+                  : `Egreso "${concept}" registrado en ${getBranchLabel(safeBranch)}`
+              );
+            }}
+            onSaveQuickPayment={handleSaveQuickPayment}
+            onViewEvidence={(mov) => setPreviewEvidenceMovement(mov)}
+            onJumpToToday={handleJumpToToday}
+            jumpToTodaySignal={jumpToTodaySignal}
+          />
+        )}
+      </main>
+
+      <footer className="relative z-10 border-t border-slate-200 bg-white py-3 px-6 text-xs text-slate-500">
+        <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Club de Voleibol de Alto Rendimiento · {getBranchFilterLabel(effectiveBranchFilter)} · {selectedModality} ({selectedYear})
+          </span>
+          <span>
+            Operador: {activeOperator.fullName} · Consejo: usa Enter para bajar de fila o Tab para avanzar al siguiente día.
+          </span>
+        </div>
+      </footer>
+
+      {/* Global Evidence Preview Modal */}
+      {previewEvidenceMovement && (
+        <EvidencePreviewModal
+          isOpen={Boolean(previewEvidenceMovement)}
+          uid={user.uid}
+          movement={previewEvidenceMovement}
+          onClose={() => setPreviewEvidenceMovement(null)}
+        />
+      )}
+
+      {/* Users & Permissions Modal (Admin Only) */}
+      {isAdmin && usersModalOpen && (
+        <UsersManagementModal
+          isOpen={usersModalOpen}
+          primaryOwnerEmail={user.email ?? ''}
+          primaryOwnerName={user.displayName ?? ''}
+          staffUsers={staffUsers}
+          activeOperator={activeOperator}
+          onClose={() => setUsersModalOpen(false)}
+          onCreateUser={async (payload) => {
+            await runCloudWrite(() =>
+              createStaffUserDoc(user.uid, {
+                id: generateId('usr'),
+                fullName: payload.fullName,
+                usernameOrEmail: payload.usernameOrEmail,
+                role: payload.role,
+                assignedBranch: payload.assignedBranch,
+                pinSalt: payload.pinSalt,
+                pinHash: payload.pinHash,
+                active: true,
+              })
+            );
+            showToast(`Usuario "${payload.fullName}" creado correctamente`);
+          }}
+          onUpdateUser={async (staffId, patch) => {
+            await runCloudWrite(() => updateStaffUserDoc(user.uid, staffId, patch));
+            showToast('Permisos y sede de usuario actualizados ✓');
+          }}
+          onDeleteUser={async (staffId) => {
+            await runCloudWrite(() => deleteStaffUserDoc(user.uid, staffId));
+            if (activeStaffId === staffId) {
+              setActiveStaffId(null);
+            }
+            showToast('Usuario eliminado');
+          }}
+          onOpenSwitchOperator={() => setSwitchOperatorModalOpen(true)}
+        />
+      )}
+
+      {/* Switch Operator / Role Access Modal */}
+      {switchOperatorModalOpen && (
+        <SwitchOperatorModal
+          isOpen={switchOperatorModalOpen}
+          staffUsers={staffUsers}
+          activeOperator={activeOperator}
+          primaryOwnerEmail={user.email ?? ''}
+          onClose={() => setSwitchOperatorModalOpen(false)}
+          onSelectStaffOperator={selectStaffOperator}
+          onRestorePrimaryAdmin={restorePrimaryAdmin}
+        />
+      )}
+
+      {/* Confirm Clear Modal */}
+      {isAdmin && confirmClearOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                ¿Vaciar todos los registros?
+              </h3>
+              <p className="text-xs text-slate-600 mt-1">
+                Esta acción eliminará todos los alumnos, pagos, evidencias y egresos de{' '}
+                <strong>las 3 sedes</strong> en <strong>ACADEMIA</strong> y <strong>VACACIONES</strong>. Si deseas conservarlos antes, descarga una copia de seguridad (.json).
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmClearAll()}
+                className="px-3.5 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
+              >
+                Sí, vaciar todo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking Toast Feedback */}
+      {toastMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"
+        >
+          {toastMessage}
+        </div>
+      )}
+    </div>
+  );
+}
+

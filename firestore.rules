@@ -1,0 +1,471 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidModality(m) {
+      return m is string && (m == 'ACADEMIA' || m == 'VACACIONES');
+    }
+
+    function isValidBranch(b) {
+      return b is string && (b == 'SAN_MIGUEL' || b == 'REBAZA_ACOSTA' || b == 'HUAYCAN');
+    }
+
+    function isValidBranchFilter(b) {
+      return isValidBranch(b) || (b is string && b == 'ALL');
+    }
+
+    function isValidYear(y) {
+      return y is int && y >= 2000 && y <= 2100;
+    }
+
+    function isValidMonthIndex(m) {
+      return m is int && m >= 0 && m <= 11;
+    }
+
+    function isValidScopeKey(key, modality, year) {
+      return key is string
+        && key.size() <= 20
+        && key.matches('^(ACADEMIA|VACACIONES)_[0-9]{4}$')
+        && key == (modality + '_' + string(year));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'clubName', 'selectedYear', 'selectedModality', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'clubName', 'selectedYear', 'selectedModality', 'selectedBranch', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.clubName is string
+        && data.clubName.size() > 0
+        && data.clubName.size() <= 140
+        && isValidYear(data.selectedYear)
+        && isValidModality(data.selectedModality)
+        && (!('selectedBranch' in data) || isValidBranchFilter(data.selectedBranch))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'modality', 'year', 'monthIndex', 'scopeKey',
+          'boleta', 'fullName', 'pension', 'dailyPayments', 'order',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'branch', 'modality', 'year', 'monthIndex', 'scopeKey',
+          'boleta', 'fullName', 'pension', 'dailyPayments', 'order',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && (!('branch' in data) || isValidBranch(data.branch))
+        && isValidModality(data.modality)
+        && isValidYear(data.year)
+        && isValidMonthIndex(data.monthIndex)
+        && isValidScopeKey(data.scopeKey, data.modality, data.year)
+        && data.boleta is string
+        && data.boleta.size() <= 40
+        && data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 120
+        && (data.pension is int || data.pension is float)
+        && data.pension >= 0
+        && data.dailyPayments is map
+        && data.dailyPayments.size() <= 31
+        && (data.order is int || data.order is float)
+        && data.order >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExpenseRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'modality', 'year', 'monthIndex', 'scopeKey',
+          'concept', 'dailyAmounts', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'branch', 'modality', 'year', 'monthIndex', 'scopeKey',
+          'concept', 'dailyAmounts', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && (!('branch' in data) || isValidBranch(data.branch))
+        && isValidModality(data.modality)
+        && isValidYear(data.year)
+        && isValidMonthIndex(data.monthIndex)
+        && isValidScopeKey(data.scopeKey, data.modality, data.year)
+        && data.concept is string
+        && data.concept.size() > 0
+        && data.concept.size() <= 200
+        && data.dailyAmounts is map
+        && data.dailyAmounts.size() <= 31
+        && (data.order is int || data.order is float)
+        && data.order >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMovementType(t) {
+      return t is string && (t == 'INGRESO' || t == 'EGRESO');
+    }
+
+    function isValidPaymentMethod(pm) {
+      return pm is string && (pm == 'Efectivo' || pm == 'Yape' || pm == 'Transferencia');
+    }
+
+    function isValidStaffRole(role) {
+      return role is string && (role == 'ADMINISTRADOR' || role == 'EDITOR' || role == 'SOLO_VISTA');
+    }
+
+    function isValidEvidenceMimeType(m) {
+      return m is string && (
+        m == 'image/jpeg' ||
+        m == 'image/png' ||
+        m == 'image/webp' ||
+        m == 'image/gif' ||
+        m == 'application/pdf'
+      );
+    }
+
+    function isValidMovementRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'type', 'modality', 'year', 'monthIndex', 'day',
+          'dateLabel', 'timeLabel', 'recordedAtMs', 'subject', 'amount', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'branch', 'type', 'modality', 'year', 'monthIndex', 'day',
+          'dateLabel', 'timeLabel', 'recordedAtMs', 'subject', 'amount',
+          'receiptNumber', 'studentId', 'paymentMethod', 'recordedBy',
+          'evidenceId', 'evidenceName', 'evidenceMimeType',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && (!('branch' in data) || isValidBranch(data.branch))
+        && isValidMovementType(data.type)
+        && isValidModality(data.modality)
+        && isValidYear(data.year)
+        && isValidMonthIndex(data.monthIndex)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 31
+        && data.dateLabel is string
+        && data.dateLabel.size() > 0
+        && data.dateLabel.size() <= 20
+        && data.timeLabel is string
+        && data.timeLabel.size() > 0
+        && data.timeLabel.size() <= 20
+        && data.recordedAtMs is int
+        && data.recordedAtMs > 0
+        && data.subject is string
+        && data.subject.size() > 0
+        && data.subject.size() <= 200
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0
+        && (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 40))
+        && (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 128))
+        && (!('paymentMethod' in data) || isValidPaymentMethod(data.paymentMethod))
+        && (!('recordedBy' in data) || (data.recordedBy is string && data.recordedBy.size() <= 120))
+        && (!('evidenceId' in data) || (data.evidenceId is string && data.evidenceId.size() <= 128))
+        && (!('evidenceName' in data) || (data.evidenceName is string && data.evidenceName.size() <= 140))
+        && (!('evidenceMimeType' in data) || (data.evidenceMimeType is string && data.evidenceMimeType.size() <= 80))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidStaffUserRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'fullName', 'usernameOrEmail', 'role',
+          'pinSalt', 'pinHash', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fullName', 'usernameOrEmail', 'role', 'assignedBranch',
+          'pinSalt', 'pinHash', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && data.fullName is string
+        && data.fullName.size() > 0
+        && data.fullName.size() <= 120
+        && data.usernameOrEmail is string
+        && data.usernameOrEmail.size() > 0
+        && data.usernameOrEmail.size() <= 120
+        && isValidStaffRole(data.role)
+        && (!('assignedBranch' in data) || isValidBranch(data.assignedBranch))
+        && data.pinSalt is string
+        && data.pinSalt.size() >= 8
+        && data.pinSalt.size() <= 64
+        && data.pinHash is string
+        && data.pinHash.size() >= 32
+        && data.pinHash.size() <= 128
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvidenceRecord(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'branch', 'movementId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'branch', 'movementId', 'fileName', 'mimeType', 'sizeBytes', 'dataUrl', 'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidBranch(data.branch)
+        && data.movementId is string
+        && isValidId(data.movementId)
+        && data.fileName is string
+        && data.fileName.size() > 0
+        && data.fileName.size() <= 140
+        && isValidEvidenceMimeType(data.mimeType)
+        && data.sizeBytes is int
+        && data.sizeBytes > 0
+        && data.sizeBytes <= 1000000
+        && data.dataUrl is string
+        && data.dataUrl.size() > 20
+        && data.dataUrl.size() <= 920000
+        && data.dataUrl.matches('^data:(image/(jpeg|jpg|png|webp|gif)|application/pdf);base64,[A-Za-z0-9+/=]+$')
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'clubName', 'selectedYear', 'selectedModality', 'selectedBranch', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /students/{studentId} {
+        allow get: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && isValidStudentRecord(incoming(), userId)
+          && ('branch' in incoming())
+          && isValidBranch(incoming().branch)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && isValidStudentRecord(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().modality == existing().modality
+          && incoming().year == existing().year
+          && incoming().monthIndex == existing().monthIndex
+          && incoming().scopeKey == existing().scopeKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (!('branch' in existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'boleta', 'fullName', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
+            ])) ||
+            (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
+              'boleta', 'fullName', 'pension', 'dailyPayments', 'order', 'updatedAt'
+            ]))
+          )
+          && parentUserExists(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(studentId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(userId)
+          && isValidId(expenseId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(expenseId)
+          && isOwner(userId)
+          && isValidExpenseRecord(incoming(), userId)
+          && ('branch' in incoming())
+          && isValidBranch(incoming().branch)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(expenseId)
+          && isOwner(userId)
+          && isValidExpenseRecord(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().modality == existing().modality
+          && incoming().year == existing().year
+          && incoming().monthIndex == existing().monthIndex
+          && incoming().scopeKey == existing().scopeKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (!('branch' in existing()) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'concept', 'dailyAmounts', 'order', 'branch', 'updatedAt'
+            ])) ||
+            (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
+              'concept', 'dailyAmounts', 'order', 'updatedAt'
+            ]))
+          )
+          && parentUserExists(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(expenseId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+      }
+
+      match /movements/{movementId} {
+        allow get: if isValidId(userId)
+          && isValidId(movementId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(movementId)
+          && isOwner(userId)
+          && isValidMovementRecord(incoming(), userId)
+          && ('branch' in incoming())
+          && isValidBranch(incoming().branch)
+          && incoming().createdAt == request.time
+          && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+          && parentUserExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(movementId)
+          && isOwner(userId)
+          && isValidMovementRecord(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().type == existing().type
+          && incoming().modality == existing().modality
+          && incoming().year == existing().year
+          && incoming().monthIndex == existing().monthIndex
+          && incoming().day == existing().day
+          && incoming().dateLabel == existing().dateLabel
+          && incoming().timeLabel == existing().timeLabel
+          && incoming().recordedAtMs == existing().recordedAtMs
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (!('branch' in existing()) || incoming().branch == existing().branch)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'amount', 'receiptNumber', 'paymentMethod', 'subject', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(movementId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+      }
+
+      match /staffUsers/{staffId} {
+        allow get: if isValidId(userId)
+          && isValidId(staffId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(staffId)
+          && isOwner(userId)
+          && isValidStaffUserRecord(incoming(), userId)
+          && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(staffId)
+          && isOwner(userId)
+          && isValidStaffUserRecord(incoming(), userId)
+          && (incoming().role == 'ADMINISTRADOR' || ('assignedBranch' in incoming() && isValidBranch(incoming().assignedBranch)))
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'usernameOrEmail', 'role', 'assignedBranch', 'pinSalt', 'pinHash', 'active', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(staffId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+      }
+
+      match /evidences/{evidenceId} {
+        allow get: if isValidId(userId)
+          && isValidId(evidenceId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(evidenceId)
+          && isOwner(userId)
+          && isValidEvidenceRecord(incoming(), userId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId)
+          && isValidId(evidenceId)
+          && isOwner(userId)
+          && parentUserExists(userId);
+      }
+    }
+  }
+}

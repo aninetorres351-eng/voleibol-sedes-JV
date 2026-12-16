@@ -1,0 +1,6 @@
+{
+  "name": "Club de Voleibol de Alto Rendimiento - Control de Ingresos y Egresos",
+  "description": "Sistema integral para la gestión mensual y anual de cobros de pensiones, ingresos diarios y egresos del Club de Voleibol de Alto Rendimiento en Soles peruanos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

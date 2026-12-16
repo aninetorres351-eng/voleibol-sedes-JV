@@ -1,0 +1,494 @@
+{
+  "entities": {
+    "UserLedgerProfile": {
+      "title": "UserLedgerProfile",
+      "description": "Configuración principal del libro contable del club para el usuario propietario",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario autenticado",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "clubName": {
+          "type": "string",
+          "description": "Nombre del club",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "selectedYear": {
+          "type": "number",
+          "description": "Año contable activo"
+        },
+        "selectedModality": {
+          "type": "string",
+          "description": "Modalidad activa",
+          "enum": ["ACADEMIA", "VACACIONES"]
+        },
+        "selectedBranch": {
+          "type": "string",
+          "description": "Sede activa o vista consolidada de administrador",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN", "ALL"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización en servidor"
+        }
+      },
+      "required": [
+        "ownerId",
+        "clubName",
+        "selectedYear",
+        "selectedModality",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Registro mensual de pensión y abonos diarios de un alumno en una sede, modalidad y año",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "branch": {
+          "type": "string",
+          "description": "Sede independiente a la que pertenece el alumno",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "modality": {
+          "type": "string",
+          "description": "Modalidad independiente",
+          "enum": ["ACADEMIA", "VACACIONES"]
+        },
+        "year": {
+          "type": "number",
+          "description": "Año calendario"
+        },
+        "monthIndex": {
+          "type": "number",
+          "description": "Índice del mes (0-11)"
+        },
+        "scopeKey": {
+          "type": "string",
+          "description": "Clave compuesta MODALIDAD_AÑO para consultas en tiempo real",
+          "pattern": "^(ACADEMIA|VACACIONES)_[0-9]{4}$",
+          "maxLength": 20
+        },
+        "boleta": {
+          "type": "string",
+          "description": "Número o código de boleta",
+          "maxLength": 40
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Nombre y apellido del alumno",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "pension": {
+          "type": "number",
+          "description": "Monto mensual de pensión en Soles"
+        },
+        "dailyPayments": {
+          "type": "object",
+          "description": "Mapa de pagos por día del mes (1-31)"
+        },
+        "order": {
+          "type": "number",
+          "description": "Orden visual de la fila"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización"
+        }
+      },
+      "required": [
+        "ownerId",
+        "modality",
+        "year",
+        "monthIndex",
+        "scopeKey",
+        "boleta",
+        "fullName",
+        "pension",
+        "dailyPayments",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseRecord": {
+      "title": "ExpenseRecord",
+      "description": "Registro mensual de concepto de gasto y montos diarios en una sede, modalidad y año",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "branch": {
+          "type": "string",
+          "description": "Sede independiente a la que pertenece el egreso",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "modality": {
+          "type": "string",
+          "description": "Modalidad independiente",
+          "enum": ["ACADEMIA", "VACACIONES"]
+        },
+        "year": {
+          "type": "number",
+          "description": "Año calendario"
+        },
+        "monthIndex": {
+          "type": "number",
+          "description": "Índice del mes (0-11)"
+        },
+        "scopeKey": {
+          "type": "string",
+          "description": "Clave compuesta MODALIDAD_AÑO",
+          "pattern": "^(ACADEMIA|VACACIONES)_[0-9]{4}$",
+          "maxLength": 20
+        },
+        "concept": {
+          "type": "string",
+          "description": "Descripción o concepto del gasto",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "dailyAmounts": {
+          "type": "object",
+          "description": "Mapa de egresos por día del mes (1-31)"
+        },
+        "order": {
+          "type": "number",
+          "description": "Orden visual de la fila"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización"
+        }
+      },
+      "required": [
+        "ownerId",
+        "modality",
+        "year",
+        "monthIndex",
+        "scopeKey",
+        "concept",
+        "dailyAmounts",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MovementRecord": {
+      "title": "MovementRecord",
+      "description": "Registro cronológico exacto de cada ingreso o egreso con fecha, hora, sede y referencia de evidencia",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "branch": {
+          "type": "string",
+          "description": "Sede del movimiento",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "type": {
+          "type": "string",
+          "description": "Tipo de movimiento",
+          "enum": ["INGRESO", "EGRESO"]
+        },
+        "modality": {
+          "type": "string",
+          "description": "Modalidad independiente",
+          "enum": ["ACADEMIA", "VACACIONES"]
+        },
+        "year": {
+          "type": "number",
+          "description": "Año del movimiento"
+        },
+        "monthIndex": {
+          "type": "number",
+          "description": "Índice del mes (0-11)"
+        },
+        "day": {
+          "type": "number",
+          "description": "Día del mes (1-31)"
+        },
+        "dateLabel": {
+          "type": "string",
+          "description": "Fecha formateada DD/MM/AAAA",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "timeLabel": {
+          "type": "string",
+          "description": "Hora exacta formateada hh:mm AM/PM",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "recordedAtMs": {
+          "type": "number",
+          "description": "Marca temporal en milisegundos para orden cronológico"
+        },
+        "subject": {
+          "type": "string",
+          "description": "Nombre del alumno o concepto del gasto",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "amount": {
+          "type": "number",
+          "description": "Monto en Soles"
+        },
+        "receiptNumber": {
+          "type": "string",
+          "description": "Número de boleta o comprobante de pago",
+          "maxLength": 40
+        },
+        "studentId": {
+          "type": "string",
+          "description": "ID del alumno asociado al abono",
+          "maxLength": 128
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Método de pago utilizado",
+          "enum": ["Efectivo", "Yape", "Transferencia"]
+        },
+        "recordedBy": {
+          "type": "string",
+          "description": "Nombre del usuario que registró el movimiento",
+          "maxLength": 120
+        },
+        "evidenceId": {
+          "type": "string",
+          "description": "ID del comprobante adjunto (foto o PDF) en subcolección evidences",
+          "maxLength": 128
+        },
+        "evidenceName": {
+          "type": "string",
+          "description": "Nombre del archivo adjunto",
+          "maxLength": 140
+        },
+        "evidenceMimeType": {
+          "type": "string",
+          "description": "Tipo MIME del archivo adjunto",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización en servidor"
+        }
+      },
+      "required": [
+        "ownerId",
+        "type",
+        "modality",
+        "year",
+        "monthIndex",
+        "day",
+        "dateLabel",
+        "timeLabel",
+        "recordedAtMs",
+        "subject",
+        "amount",
+        "createdAt"
+      ]
+    },
+    "StaffUserRecord": {
+      "title": "StaffUserRecord",
+      "description": "Usuario operador del club con rol asignado, sede asignada y hash de PIN/contraseña",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario principal",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Nombre completo del usuario",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "usernameOrEmail": {
+          "type": "string",
+          "description": "Correo o nombre de usuario",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "description": "Rol de permisos",
+          "enum": ["ADMINISTRADOR", "EDITOR", "SOLO_VISTA"]
+        },
+        "assignedBranch": {
+          "type": "string",
+          "description": "Sede asignada obligatoria para usuarios Editor o Solo Vista",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "pinSalt": {
+          "type": "string",
+          "description": "Sal aleatoria en hexadecimal para verificar PIN/contraseña",
+          "minLength": 8,
+          "maxLength": 64
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "Hash SHA-256 de PIN/contraseña con sal",
+          "minLength": 32,
+          "maxLength": 128
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Estado habilitado del usuario"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización"
+        }
+      },
+      "required": [
+        "ownerId",
+        "fullName",
+        "usernameOrEmail",
+        "role",
+        "pinSalt",
+        "pinHash",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EvidenceRecord": {
+      "title": "EvidenceRecord",
+      "description": "Comprobante o evidencia adjunta (imagen o PDF) vinculada a un abono",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "branch": {
+          "type": "string",
+          "description": "Sede del abono asociado",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "movementId": {
+          "type": "string",
+          "description": "ID del movimiento vinculado",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Nombre original del archivo",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Tipo MIME seguro (imagen o PDF)",
+          "enum": ["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "Tamaño del archivo codificado"
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Contenido base64 validado del comprobante",
+          "maxLength": 920000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        }
+      },
+      "required": [
+        "ownerId",
+        "branch",
+        "movementId",
+        "fileName",
+        "mimeType",
+        "sizeBytes",
+        "dataUrl",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserLedgerProfile" },
+      "description": "Documento raíz del usuario propietario con preferencias activas"
+    },
+    "/users/{userId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Subcolección de registros mensuales de alumnos separados por sede, modalidad y año"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/ExpenseRecord" },
+      "description": "Subcolección de registros mensuales de egresos separados por sede, modalidad y año"
+    },
+    "/users/{userId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/MovementRecord" },
+      "description": "Historial cronológico de movimientos (ingresos y egresos) con fecha, hora exacta y sede"
+    },
+    "/users/{userId}/staffUsers/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffUserRecord" },
+      "description": "Usuarios operadores con roles (Administrador, Editor, Solo Vista) y sede asignada"
+    },
+    "/users/{userId}/evidences/{evidenceId}": {
+      "schema": { "$ref": "#/entities/EvidenceRecord" },
+      "description": "Comprobantes de pago adjuntos (foto o PDF) vinculados a cada abono"
+    }
+  }
+}
