@@ -117,11 +117,11 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & Summary Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 space-y-4">
+      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <Clock className="w-4 h-4 text-slate-700" />
+            <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F44] tracking-tight flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#E03A24]" />
               HISTORIAL DE MOVIMIENTOS · {getBranchFilterLabel(selectedBranch)}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -134,32 +134,38 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-emerald-50/80 border border-emerald-300 shadow-xs">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800">
               Total Ingresos (filtrados)
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
+            <div className="text-lg sm:text-xl font-extrabold font-mono text-emerald-700 tabular-nums mt-0.5">
               + {formatSoles(totals.income)}
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-white to-rose-50/80 border border-rose-300 shadow-xs">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-rose-800">
               Total Egresos (filtrados)
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono text-rose-700 tabular-nums mt-0.5">
+            <div className="text-lg sm:text-xl font-extrabold font-mono text-rose-700 tabular-nums mt-0.5">
               - {formatSoles(totals.expense)}
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+          <div
+            className={`p-3.5 rounded-2xl border shadow-xs ${
+              totals.net >= 0
+                ? 'bg-gradient-to-br from-white to-blue-50/80 border-blue-300'
+                : 'bg-gradient-to-br from-white to-rose-50/80 border-rose-300'
+            }`}
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#0B1F44]">
               Saldo Neto en Historial
             </div>
             <div
-              className={`text-lg sm:text-xl font-bold font-mono tabular-nums mt-0.5 ${
-                totals.net >= 0 ? 'text-blue-900' : 'text-rose-700'
+              className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums mt-0.5 ${
+                totals.net >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
               }`}
             >
               {formatSoles(totals.net)}
@@ -169,7 +175,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
       </div>
 
       {/* Filters & Table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
         <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -178,7 +184,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar por alumno, concepto o N° de boleta..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-slate-900"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1F44]"
             />
           </div>
 
@@ -254,7 +260,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-900 text-white border-b border-slate-700">
+              <tr className="bg-[#0B1F44] text-white border-b border-blue-900">
                 <th className="py-2.5 px-3 text-left font-bold whitespace-nowrap">
                   Fecha
                 </th>

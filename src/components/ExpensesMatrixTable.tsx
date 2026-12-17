@@ -135,11 +135,11 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
   };
 
   return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       {/* Header */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#E03A24]/[0.05] via-rose-50/40 to-white">
         <div>
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
+          <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
             EGRESOS MES DE {MONTH_NAMES[monthIndex]} ({modality} · {getBranchFilterLabel(selectedBranch)} · {year})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -155,7 +155,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Buscar concepto..."
-              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900 w-44 sm:w-52"
+              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1F44] w-44 sm:w-52"
             />
           </div>
 
@@ -163,9 +163,9 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
             type="button"
             onClick={onJumpToToday}
             title={`Ir al día de hoy (${todayDay}/${todayMonth + 1}/${todayYear})`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-300 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1F44] bg-blue-50 border border-blue-300 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <CalendarCheck className="w-3.5 h-3.5 text-blue-700" />
+            <CalendarCheck className="w-3.5 h-3.5 text-[#0B1F44]" />
             Ir a Hoy
           </button>
 
@@ -173,7 +173,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
             <button
               type="button"
               onClick={onOpenAddExpense}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Registrar Egreso
@@ -184,10 +184,10 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
 
       {expenses.length === 0 ? (
         <div className="px-6 py-10 text-center">
-          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mx-auto mb-3">
+          <div className="w-11 h-11 rounded-xl bg-rose-50 text-[#E03A24] flex items-center justify-center mx-auto mb-3">
             <Receipt className="w-5 h-5" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-bold text-[#0B1F44]">
             No hay egresos registrados en {MONTH_NAMES[monthIndex]} {year}
           </h3>
           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
@@ -199,7 +199,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
             <button
               type="button"
               onClick={onOpenAddExpense}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg transition-colors cursor-pointer"
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Registrar Primer Egreso
@@ -211,16 +211,16 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
           <table className="w-full border-collapse text-xs">
             <thead>
               {/* Row 1: Weekday Names */}
-              <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+              <tr className="bg-[#0B1F44] text-white border-b border-blue-900/60">
                 <th
                   rowSpan={2}
-                  className="sticky left-0 z-20 bg-slate-100 border-r border-slate-200 px-2 py-2 text-center font-bold w-11 min-w-[44px]"
+                  className="sticky left-0 z-20 bg-[#0B1F44] text-white border-r border-blue-900/60 px-2 py-2 text-center font-bold w-11 min-w-[44px]"
                 >
                   ITEM
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[44px] z-20 bg-slate-100 border-r border-slate-300 px-3 py-2 text-left font-bold w-80 min-w-[280px]"
+                  className="sticky left-[44px] z-20 bg-[#0B1F44] text-white border-r border-blue-800 px-3 py-2 text-left font-bold w-80 min-w-[280px]"
                 >
                   CONCEPTO / DESCRIPCIÓN DEL GASTO
                 </th>
@@ -234,15 +234,15 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
                       title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day} de ${MONTH_NAMES[monthIndex]}`}
                       className={`px-1 py-1 text-center font-semibold text-[10px] tracking-tight min-w-[54px] ${
                         isToday
-                          ? 'bg-amber-100 text-amber-950 border-x-2 border-t-2 border-blue-600'
+                          ? 'bg-[#E03A24] text-white border-x-2 border-t-2 border-[#E03A24]'
                           : d.isWeekend
-                          ? 'border-r border-slate-200 bg-rose-100/90 text-rose-900'
-                          : 'border-r border-slate-200 bg-slate-100 text-slate-500'
+                          ? 'border-r border-blue-900/50 bg-[#152e5f] text-rose-200'
+                          : 'border-r border-blue-900/50 bg-[#0B1F44] text-blue-100'
                       }`}
                     >
                       {isToday ? (
                         <span className="inline-flex flex-col items-center leading-tight">
-                          <span className="text-[9px] font-extrabold text-blue-800 tracking-wider">
+                          <span className="text-[9px] font-extrabold text-white tracking-wider">
                             HOY
                           </span>
                           <span>{d.weekdayShort}</span>
@@ -256,7 +256,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
 
                 <th
                   rowSpan={2}
-                  className="sticky right-0 z-20 bg-rose-900 text-white border-l border-slate-300 px-3 py-2 text-right font-bold w-28 min-w-[116px]"
+                  className="sticky right-0 z-20 bg-rose-900 text-white border-l border-blue-800 px-3 py-2 text-right font-bold w-28 min-w-[116px]"
                 >
                   TOTAL
                 </th>
@@ -272,10 +272,10 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
                       title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day}`}
                       className={`px-1 py-1 text-center font-mono font-bold text-xs tabular-nums ${
                         isToday
-                          ? 'bg-blue-600 text-white border-x-2 border-blue-600'
+                          ? 'bg-[#E03A24] text-white border-x-2 border-[#E03A24]'
                           : d.isWeekend
                           ? 'border-r border-slate-200 bg-rose-100 text-rose-950'
-                          : 'border-r border-slate-200 bg-slate-50 text-slate-800'
+                          : 'border-r border-slate-200 bg-slate-50 text-[#0B1F44]'
                       }`}
                     >
                       {d.day}
@@ -448,10 +448,10 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
 
             {/* Footer: EGRESOS DIARIOS */}
             <tfoot>
-              <tr className="bg-slate-800 text-white font-semibold border-t-2 border-slate-700">
+              <tr className="bg-[#0B1F44] text-white font-semibold border-t-2 border-blue-900">
                 <td
                   colSpan={2}
-                  className="sticky left-0 z-20 bg-slate-800 border-r border-slate-700 px-3 py-2.5 text-left text-xs font-bold tracking-wide"
+                  className="sticky left-0 z-20 bg-[#0B1F44] border-r border-blue-900/70 px-3 py-2.5 text-left text-xs font-bold tracking-wide"
                 >
                   EGRESOS DIARIOS ({expenses.length}{' '}
                   {expenses.length === 1 ? 'concepto' : 'conceptos'})
@@ -465,18 +465,18 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
                       key={`tot-exp-${d.day}`}
                       className={`px-1 py-2.5 text-right font-mono text-[11px] tabular-nums ${
                         isToday
-                          ? 'border-x-2 border-b-2 border-blue-500 bg-blue-950'
+                          ? 'border-x-2 border-b-2 border-[#E03A24] bg-[#162d59]'
                           : d.isWeekend
-                          ? 'border-r border-slate-700 bg-rose-950/60'
-                          : 'border-r border-slate-700 bg-slate-800'
-                      } ${dayTotal > 0 ? 'text-rose-300 font-bold' : 'text-slate-500'}`}
+                          ? 'border-r border-blue-900/60 bg-rose-950/60'
+                          : 'border-r border-blue-900/60 bg-[#0B1F44]'
+                      } ${dayTotal > 0 ? 'text-rose-300 font-bold' : 'text-blue-300/60'}`}
                     >
                       {dayTotal > 0 ? formatCompactNumber(dayTotal) : '0'}
                     </td>
                   );
                 })}
 
-                <td className="sticky right-0 z-20 bg-rose-800 border-l border-rose-600 px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-white">
+                <td className="sticky right-0 z-20 bg-rose-700 border-l border-rose-500 px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-white">
                   {formatSoles(summary.totalExpenses)}
                 </td>
               </tr>

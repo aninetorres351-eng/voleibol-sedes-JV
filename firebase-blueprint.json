@@ -250,6 +250,18 @@
           "minLength": 1,
           "maxLength": 120
         },
+        "dni": {
+          "type": "string",
+          "description": "Documento Nacional de Identidad del alumno (8 dígitos)",
+          "maxLength": 8,
+          "pattern": "^([0-9]{8})?$"
+        },
+        "phone": {
+          "type": "string",
+          "description": "Teléfono / WhatsApp del alumno o apoderado (9 dígitos)",
+          "maxLength": 9,
+          "pattern": "^([0-9]{9})?$"
+        },
         "pension": {
           "type": "number",
           "description": "Monto mensual de pensión en Soles"

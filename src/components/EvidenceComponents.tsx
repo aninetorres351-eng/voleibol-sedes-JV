@@ -227,17 +227,17 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
     evidence?.fileName || movement.evidenceName || 'comprobante_pago';
 
   return (
-    <div className="fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[60] bg-[#0B1F44]/65 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="evidence-viewer-title"
-        className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[92vh]"
       >
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
+        <div className="px-5 py-3.5 bg-[#0B1F44] text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-blue-900 text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0">
               {isPdf ? (
                 <FileText className="w-4 h-4" />
               ) : (
@@ -247,13 +247,13 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
             <div className="min-w-0">
               <h3
                 id="evidence-viewer-title"
-                className="text-sm font-bold text-slate-900 truncate"
+                className="text-sm font-bold text-white truncate"
               >
                 Evidencia de Pago · {movement.subject}
               </h3>
-              <p className="text-xs text-slate-600 mt-0.5 truncate font-mono">
+              <p className="text-xs text-blue-200 mt-0.5 truncate font-mono">
                 {getBranchLabel(movement.branch)} · {movement.dateLabel} {movement.timeLabel} ·{' '}
-                <strong className="text-emerald-700">{formatSoles(movement.amount)}</strong>
+                <strong className="text-emerald-300">{formatSoles(movement.amount)}</strong>
                 {movement.receiptNumber ? ` · Bol. ${movement.receiptNumber}` : ''}
               </p>
             </div>
@@ -263,7 +263,7 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer shrink-0"
+            className="p-1.5 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -273,7 +273,7 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
         <div className="flex-1 overflow-auto bg-slate-100 p-4 flex items-center justify-center min-h-[320px]">
           {loading ? (
             <div className="flex flex-col items-center gap-2 text-xs text-slate-600">
-              <Loader2 className="w-6 h-6 animate-spin text-blue-900" />
+              <Loader2 className="w-6 h-6 animate-spin text-[#0B1F44]" />
               <span>Descargando comprobante desde Firebase...</span>
             </div>
           ) : errorMsg ? (
@@ -309,7 +309,7 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
               <a
                 href={blobUrl}
                 download={displayName}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 rounded-lg transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
                 Descargar Comprobante

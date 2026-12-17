@@ -194,27 +194,27 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-[#0B1F44]/60 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="users-management-title"
-        className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div className="px-5 py-4 bg-[#0B1F44] text-white flex items-center justify-between">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0">
               <Users className="w-4 h-4" />
             </div>
             <div className="min-w-0">
               <h3
                 id="users-management-title"
-                className="text-sm font-bold text-slate-900 truncate"
+                className="text-sm font-bold text-white truncate"
               >
                 Usuarios, Permisos y Sede Asignada
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5 truncate">
+              <p className="text-xs text-blue-200 mt-0.5 truncate">
                 Crea administradores globales (todas las sedes) o encargados bloqueados en su sede asignada
               </p>
             </div>
@@ -224,7 +224,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer shrink-0"
+            className="p-1.5 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -395,7 +395,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:opacity-50 rounded-lg cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] disabled:opacity-50 rounded-lg shadow-xs cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
                 {isSaving
@@ -415,14 +415,14 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
 
           {/* Users List */}
           <div className="space-y-2">
-            <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
+            <h4 className="text-xs font-bold text-[#0B1F44] uppercase tracking-wide">
               Usuarios Registrados ({visibleStaffUsers.length + (isExactPrimaryAdminSession ? 1 : 0)})
             </h4>
 
             <div className="border border-slate-200 rounded-xl overflow-x-auto">
               <table className="w-full border-collapse text-xs">
                 <thead>
-                  <tr className="bg-slate-900 text-white">
+                  <tr className="bg-[#0B1F44] text-white">
                     <th className="py-2.5 px-3 text-left font-bold">Nombre</th>
                     <th className="py-2.5 px-3 text-left font-bold">Usuario / Correo de acceso</th>
                     <th className="py-2.5 px-3 text-left font-bold">Rol</th>
@@ -686,19 +686,19 @@ export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
     activeOperator.role !== 'ADMINISTRADOR';
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-[#0B1F44]/60 backdrop-blur-[1px] flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="switch-operator-title"
-        className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-md overflow-hidden"
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
       >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div className="px-5 py-4 bg-[#0B1F44] text-white flex items-center justify-between">
           <div>
-            <h3 id="switch-operator-title" className="text-sm font-bold text-slate-900">
+            <h3 id="switch-operator-title" className="text-sm font-bold text-white">
               Previsualizar Vista de Encargado
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-blue-200 mt-0.5">
               Vista actual: <strong>{activeOperator.fullName}</strong> ({ROLE_LABELS[activeOperator.role]}
               {activeOperator.role !== 'ADMINISTRADOR' && activeOperator.assignedBranch
                 ? ` · ${BRANCH_LABELS[activeOperator.assignedBranch]}`
@@ -710,7 +710,7 @@ export const SwitchOperatorModal: React.FC<SwitchOperatorModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+            className="p-1.5 text-blue-200 hover:text-white hover:bg-white/10 rounded-lg cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

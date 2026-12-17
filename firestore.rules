@@ -172,7 +172,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'branch', 'modality', 'year', 'monthIndex', 'scopeKey',
-          'boleta', 'fullName', 'pension', 'dailyPayments', 'order',
+          'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId is string
@@ -188,6 +188,8 @@ service cloud.firestore {
         && data.fullName is string
         && data.fullName.size() > 0
         && data.fullName.size() <= 120
+        && (!('dni' in data) || (data.dni is string && data.dni.size() <= 8 && data.dni.matches('^([0-9]{8})?$')))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 9 && data.phone.matches('^([0-9]{9})?$')))
         && (data.pension is int || data.pension is float)
         && data.pension >= 0
         && data.dailyPayments is map
@@ -564,10 +566,10 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (!('branch' in existing()) && canEditBranchData(userId, incoming().branch) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'boleta', 'fullName', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
+              'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
             ])) ||
             (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
-              'boleta', 'fullName', 'pension', 'dailyPayments', 'order', 'updatedAt'
+              'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order', 'updatedAt'
             ]))
           )
           && parentUserExists(userId);

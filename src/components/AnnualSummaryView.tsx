@@ -122,12 +122,12 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Annual KPI Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 grid grid-cols-2 lg:grid-cols-4 gap-5">
-        <div>
-          <div className="text-xs font-medium text-slate-500">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-gradient-to-br from-white to-emerald-50/75 border border-emerald-300 rounded-2xl px-5 py-4 shadow-sm">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800">
             Ingresos Totales ({year})
           </div>
-          <div className="text-xl sm:text-2xl font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
+          <div className="text-xl sm:text-2xl font-extrabold font-mono text-emerald-700 tabular-nums mt-1">
             {formatSoles(annual.totalIncome)}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
@@ -135,11 +135,11 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
           </div>
         </div>
 
-        <div>
-          <div className="text-xs font-medium text-slate-500">
+        <div className="bg-gradient-to-br from-white to-rose-50/75 border border-rose-300 rounded-2xl px-5 py-4 shadow-sm">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-rose-800">
             Egresos Totales ({year})
           </div>
-          <div className="text-xl sm:text-2xl font-bold font-mono text-rose-700 tabular-nums mt-0.5">
+          <div className="text-xl sm:text-2xl font-extrabold font-mono text-rose-700 tabular-nums mt-1">
             {formatSoles(annual.totalExpenses)}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
@@ -147,13 +147,19 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
           </div>
         </div>
 
-        <div>
-          <div className="text-xs font-medium text-slate-500">
+        <div
+          className={`rounded-2xl px-5 py-4 shadow-sm border ${
+            annual.totalNetBalance >= 0
+              ? 'bg-gradient-to-br from-white to-blue-50/80 border-blue-300'
+              : 'bg-gradient-to-br from-white to-rose-50/80 border-rose-300'
+          }`}
+        >
+          <div className="text-[11px] font-bold uppercase tracking-wide text-[#0B1F44]">
             Saldo Neto Anual ({year})
           </div>
           <div
-            className={`text-xl sm:text-2xl font-bold font-mono tabular-nums mt-0.5 ${
-              annual.totalNetBalance >= 0 ? 'text-blue-900' : 'text-rose-700'
+            className={`text-xl sm:text-2xl font-extrabold font-mono tabular-nums mt-1 ${
+              annual.totalNetBalance >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
             }`}
           >
             {formatSoles(annual.totalNetBalance)}
@@ -163,12 +169,18 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
           </div>
         </div>
 
-        <div>
-          <div className="text-xs font-medium text-slate-500">
+        <div
+          className={`rounded-2xl px-5 py-4 shadow-sm border ${
+            annual.totalDebt > 0
+              ? 'bg-gradient-to-br from-white to-amber-50/80 border-amber-300'
+              : 'bg-gradient-to-br from-white to-emerald-50/60 border-emerald-300'
+          }`}
+        >
+          <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
             Adeudos Pendientes ({year})
           </div>
           <div
-            className={`text-xl sm:text-2xl font-bold font-mono tabular-nums mt-0.5 ${
+            className={`text-xl sm:text-2xl font-extrabold font-mono tabular-nums mt-1 ${
               annual.totalDebt > 0 ? 'text-amber-700' : 'text-emerald-700'
             }`}
           >
@@ -182,9 +194,9 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
 
       {/* Comparative 3-Branch Annual Breakdown (Admin Consolidated View) */}
       {selectedBranch === 'ALL' && branchComparisons.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70">
-            <h2 className="text-sm font-bold text-slate-900">
+        <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 bg-gradient-to-r from-[#0B1F44]/[0.04] to-white">
+            <h2 className="text-sm font-extrabold text-[#0B1F44]">
               Balance Anual Comparativo por Sede · {modality} ({year})
             </h2>
           </div>
@@ -201,7 +213,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                   </span>
                   <span
                     className={`text-sm font-bold font-mono tabular-nums ${
-                      summary.totalNetBalance >= 0 ? 'text-blue-900' : 'text-rose-700'
+                      summary.totalNetBalance >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
                     }`}
                   >
                     Neto: {formatSoles(summary.totalNetBalance)}
@@ -236,10 +248,10 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
       {/* Charts Grid */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         {/* Grouped Bar Chart: Ingresos vs Egresos */}
-        <section className="xl:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
+        <section className="xl:col-span-7 bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">
+              <h2 className="text-sm font-extrabold text-[#0B1F44]">
                 Ingresos vs Egresos Mensuales ({year})
               </h2>
               <p className="text-xs text-slate-500">
@@ -377,9 +389,9 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
         </section>
 
         {/* Cumulative Balance Line Chart */}
-        <section className="xl:col-span-5 bg-white border border-slate-200 rounded-xl p-5">
+        <section className="xl:col-span-5 bg-white border border-slate-200 rounded-2xl shadow-sm p-5">
           <div className="mb-3">
-            <h2 className="text-sm font-bold text-slate-900">
+            <h2 className="text-sm font-extrabold text-[#0B1F44]">
               Saldo Neto Acumulado ({year})
             </h2>
             <p className="text-xs text-slate-500">
@@ -396,8 +408,8 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
             >
               <defs>
                 <linearGradient id="cumAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#1e3a8a" stopOpacity="0.22" />
-                  <stop offset="100%" stopColor="#1e3a8a" stopOpacity="0.01" />
+                  <stop offset="0%" stopColor="#0B1F44" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="#0B1F44" stopOpacity="0.01" />
                 </linearGradient>
               </defs>
 
@@ -430,7 +442,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
               <path
                 d={linePathD}
                 fill="none"
-                stroke="#1e3a8a"
+                stroke="#0B1F44"
                 strokeWidth={2.5}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -450,8 +462,8 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                       cx={pt.x}
                       cy={pt.y}
                       r={isHovered ? 6 : 3.5}
-                      fill={isHovered ? '#1e3a8a' : '#ffffff'}
-                      stroke="#1e3a8a"
+                      fill={isHovered ? '#E03A24' : '#ffffff'}
+                      stroke="#0B1F44"
                       strokeWidth={2}
                     />
                     <text
@@ -459,7 +471,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                       y={padT + lineInnerH + 16}
                       textAnchor="middle"
                       className={`text-[10px] font-semibold ${
-                        isHovered ? 'fill-slate-900' : 'fill-slate-500'
+                        isHovered ? 'fill-[#0B1F44]' : 'fill-slate-500'
                       }`}
                     >
                       {SHORT_MONTHS[i]}
@@ -470,7 +482,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
             </svg>
 
             {hoveredLineMonth !== null && (
-              <div className="mt-2 px-3 py-2 bg-blue-950 text-white rounded-lg text-xs flex items-center justify-between gap-3">
+              <div className="mt-2 px-3 py-2 bg-[#0B1F44] text-white rounded-lg text-xs flex items-center justify-between gap-3">
                 <span className="font-bold">
                   {annual.rows[hoveredLineMonth].monthName} {year}
                 </span>
@@ -484,10 +496,10 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
       </div>
 
       {/* Consolidated 12-Month Table */}
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+      <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-gradient-to-r from-[#0B1F44]/[0.04] to-white flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+            <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44]">
               INGRESOS Y EGRESOS TOTAL · {modality} · {getBranchFilterLabel(selectedBranch)} ({year})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -499,20 +511,20 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-xs sm:text-sm">
             <thead>
-              <tr className="bg-slate-100 text-slate-700 border-b border-slate-300 text-xs">
+              <tr className="bg-[#0B1F44] text-white border-b border-blue-900 text-xs">
                 <th className="px-4 py-3 text-left font-bold">MES</th>
                 <th className="px-3 py-3 text-right font-bold">ALUMNOS</th>
                 <th className="px-3 py-3 text-right font-bold">PENSIONES PACTADAS</th>
-                <th className="px-3 py-3 text-right font-bold text-emerald-800">
+                <th className="px-3 py-3 text-right font-bold text-emerald-300">
                   TOTAL INGRESOS
                 </th>
-                <th className="px-3 py-3 text-right font-bold text-amber-800">
+                <th className="px-3 py-3 text-right font-bold text-amber-300">
                   POR COBRAR
                 </th>
-                <th className="px-3 py-3 text-right font-bold text-rose-800">
+                <th className="px-3 py-3 text-right font-bold text-rose-300">
                   TOTAL EGRESOS
                 </th>
-                <th className="px-4 py-3 text-right font-bold text-blue-950">
+                <th className="px-4 py-3 text-right font-bold text-white">
                   SALDO NETO (ING. - EGR.)
                 </th>
                 <th className="px-4 py-3 text-right font-bold">ACUMULADO</th>
@@ -528,9 +540,9 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                   } hover:bg-blue-50/70 transition-colors cursor-pointer group`}
                 >
                   <td className="px-4 py-2.5 font-semibold text-slate-900">
-                    <span className="inline-flex items-center gap-1.5 group-hover:text-blue-900">
+                    <span className="inline-flex items-center gap-1.5 group-hover:text-[#0B1F44]">
                       {row.monthName}
-                      <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-blue-800" />
+                      <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-[#E03A24]" />
                     </span>
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono text-slate-600 tabular-nums">
@@ -554,7 +566,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                   </td>
                   <td
                     className={`px-4 py-2.5 text-right font-mono font-bold tabular-nums ${
-                      row.netBalance >= 0 ? 'text-blue-900' : 'text-rose-700'
+                      row.netBalance >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
                     }`}
                   >
                     {formatSoles(row.netBalance)}
@@ -570,14 +582,14 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
               ))}
             </tbody>
             <tfoot>
-              <tr className="bg-slate-900 text-white font-bold border-t-2 border-slate-700">
+              <tr className="bg-[#0B1F44] text-white font-bold border-t-2 border-blue-900">
                 <td className="px-4 py-3 text-left text-xs tracking-wide">
                   TOTAL ANUAL {year}
                 </td>
-                <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-300">
+                <td className="px-3 py-3 text-right font-mono tabular-nums text-blue-200">
                   —
                 </td>
-                <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-200">
+                <td className="px-3 py-3 text-right font-mono tabular-nums text-blue-100">
                   {formatSoles(annual.totalExpected)}
                 </td>
                 <td className="px-3 py-3 text-right font-mono tabular-nums text-emerald-300">
@@ -589,10 +601,10 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
                 <td className="px-3 py-3 text-right font-mono tabular-nums text-rose-300">
                   {formatSoles(annual.totalExpenses)}
                 </td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums text-white bg-blue-900">
+                <td className="px-4 py-3 text-right font-mono tabular-nums text-white bg-[#163166]">
                   {formatSoles(annual.totalNetBalance)}
                 </td>
-                <td className="px-4 py-3 text-right font-mono tabular-nums text-slate-200">
+                <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-100">
                   {formatSoles(annual.totalNetBalance)}
                 </td>
               </tr>

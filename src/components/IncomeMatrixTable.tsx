@@ -152,6 +152,8 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
       const matchesQuery =
         !q ||
         s.fullName.toLowerCase().includes(q) ||
+        (s.dni ?? '').toLowerCase().includes(q) ||
+        (s.phone ?? '').toLowerCase().includes(q) ||
         s.boleta.toLowerCase().includes(q) ||
         receiptHit;
       if (!matchesQuery) return false;
@@ -180,11 +182,11 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
   };
 
   return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+    <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       {/* Section Header & Controls */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#0B1F44]/[0.04] via-slate-50 to-white">
         <div>
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight">
+          <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
             INGRESOS - COBROS DE PENSIONES ({modality} · {getBranchFilterLabel(selectedBranch)} · {MONTH_NAMES[monthIndex]} {year})
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -202,13 +204,13 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar alumno o boleta..."
-              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-blue-900 w-44 sm:w-52"
+              placeholder="Buscar alumno, DNI o boleta..."
+              className="pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1F44] w-48 sm:w-56"
             />
           </div>
 
           {/* Segmented Filter */}
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg">
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/80 rounded-lg">
             {(
               [
                 { key: 'ALL', label: 'Todos' },
@@ -220,9 +222,9 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                 key={opt.key}
                 type="button"
                 onClick={() => setStatusFilter(opt.key)}
-                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === opt.key
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-[#0B1F44] text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -235,9 +237,9 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
             type="button"
             onClick={onJumpToToday}
             title={`Ir al día de hoy (${todayDay}/${todayMonth + 1}/${todayYear})`}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-300 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0B1F44] bg-blue-50 border border-blue-300 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <CalendarCheck className="w-3.5 h-3.5 text-blue-700" />
+            <CalendarCheck className="w-3.5 h-3.5 text-[#0B1F44]" />
             Ir a Hoy
           </button>
 
@@ -255,7 +257,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
               <button
                 type="button"
                 onClick={onOpenAddStudent}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Agregar Alumno
@@ -264,7 +266,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
               <button
                 type="button"
                 onClick={onOpenRegisterPayment}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Wallet className="w-3.5 h-3.5" />
                 + Registrar Pago
@@ -277,10 +279,10 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
       {/* Matrix Content or Empty State */}
       {students.length === 0 ? (
         <div className="px-6 py-12 text-center">
-          <div className="w-11 h-11 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-3">
+          <div className="w-11 h-11 rounded-xl bg-blue-50 text-[#0B1F44] flex items-center justify-center mx-auto mb-3">
             <Users className="w-5 h-5" />
           </div>
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-bold text-[#0B1F44]">
             No hay alumnos registrados en {MONTH_NAMES[monthIndex]} {year}
           </h3>
           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
@@ -293,7 +295,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
               <button
                 type="button"
                 onClick={onOpenAddStudent}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg shadow-xs transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Agregar Primer Alumno
@@ -314,40 +316,40 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
           <table className="w-full border-collapse text-xs">
             <thead>
               {/* Row 1: Weekday Names */}
-              <tr className="bg-slate-100 text-slate-700 border-b border-slate-200">
+              <tr className="bg-[#0B1F44] text-white border-b border-blue-900/60">
                 <th
                   rowSpan={2}
-                  className="sticky left-0 z-20 bg-slate-100 border-r border-slate-200 px-2 py-2 text-center font-bold w-[44px] min-w-[44px] max-w-[44px]"
+                  className="sticky left-0 z-20 bg-[#0B1F44] text-white border-r border-blue-900/60 px-2 py-2 text-center font-bold w-[44px] min-w-[44px] max-w-[44px]"
                 >
                   ITEM
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[44px] z-20 bg-slate-100 border-r border-slate-200 px-2.5 py-2 text-left font-bold w-[144px] min-w-[144px] max-w-[144px]"
+                  className="sticky left-[44px] z-20 bg-[#0B1F44] text-white border-r border-blue-900/60 px-2.5 py-2 text-left font-bold w-[144px] min-w-[144px] max-w-[144px]"
                 >
                   BOLETAS / DETALLE
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[188px] z-20 bg-slate-100 border-r border-slate-200 px-3 py-2 text-left font-bold w-[220px] min-w-[220px] max-w-[220px]"
+                  className="sticky left-[188px] z-20 bg-[#0B1F44] text-white border-r border-blue-900/60 px-3 py-2 text-left font-bold w-[220px] min-w-[220px] max-w-[220px]"
                 >
                   NOMBRE Y APELLIDO
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[408px] z-20 bg-slate-100 border-r border-slate-200 px-2.5 py-2 text-right font-bold w-[104px] min-w-[104px] max-w-[104px] whitespace-nowrap"
+                  className="sticky left-[408px] z-20 bg-[#0B1F44] text-white border-r border-blue-900/60 px-2.5 py-2 text-right font-bold w-[104px] min-w-[104px] max-w-[104px] whitespace-nowrap"
                 >
                   PENSIÓN (S/)
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[512px] z-20 bg-slate-100 border-r border-slate-200 px-2.5 py-2 text-right font-bold text-emerald-800 w-[112px] min-w-[112px] max-w-[112px] whitespace-nowrap"
+                  className="sticky left-[512px] z-20 bg-[#0B1F44] border-r border-blue-900/60 px-2.5 py-2 text-right font-bold text-emerald-300 w-[112px] min-w-[112px] max-w-[112px] whitespace-nowrap"
                 >
                   PAGADO (S/)
                 </th>
                 <th
                   rowSpan={2}
-                  className="sticky left-[624px] z-20 bg-slate-100 border-r-2 border-slate-300 shadow-[2px_0_5px_-2px_rgba(15,23,42,0.12)] px-2.5 py-2 text-right font-bold w-[140px] min-w-[140px] max-w-[140px] whitespace-nowrap"
+                  className="sticky left-[624px] z-20 bg-[#0B1F44] text-amber-200 border-r-2 border-blue-800 shadow-[2px_0_5px_-2px_rgba(11,31,68,0.28)] px-2.5 py-2 text-right font-bold w-[140px] min-w-[140px] max-w-[140px] whitespace-nowrap"
                 >
                   RESTA / ADEUDA (S/)
                 </th>
@@ -361,15 +363,15 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                       title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day} de ${MONTH_NAMES[monthIndex]}`}
                       className={`px-1 py-1 text-center font-semibold text-[10px] tracking-tight min-w-[54px] ${
                         isToday
-                          ? 'bg-amber-100 text-amber-950 border-x-2 border-t-2 border-blue-600'
+                          ? 'bg-[#E03A24] text-white border-x-2 border-t-2 border-[#E03A24]'
                           : d.isWeekend
-                          ? 'border-r border-slate-200 bg-rose-100/90 text-rose-900'
-                          : 'border-r border-slate-200 bg-slate-100 text-slate-500'
+                          ? 'border-r border-blue-900/50 bg-[#152e5f] text-rose-200'
+                          : 'border-r border-blue-900/50 bg-[#0B1F44] text-blue-100'
                       }`}
                     >
                       {isToday ? (
                         <span className="inline-flex flex-col items-center leading-tight">
-                          <span className="text-[9px] font-extrabold text-blue-800 tracking-wider">
+                          <span className="text-[9px] font-extrabold text-white tracking-wider">
                             HOY
                           </span>
                           <span>{d.weekdayShort}</span>
@@ -383,7 +385,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
 
                 <th
                   rowSpan={2}
-                  className="sticky right-0 z-20 bg-slate-900 text-white border-l border-slate-300 px-3 py-2 text-right font-bold w-28 min-w-[116px]"
+                  className="sticky right-0 z-20 bg-[#0B1F44] text-white border-l border-blue-800 px-3 py-2 text-right font-bold w-28 min-w-[116px]"
                 >
                   TOTAL PAGADO
                 </th>
@@ -399,10 +401,10 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                       title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day}`}
                       className={`px-1 py-1 text-center font-mono font-bold text-xs tabular-nums ${
                         isToday
-                          ? 'bg-blue-600 text-white border-x-2 border-blue-600'
+                          ? 'bg-[#E03A24] text-white border-x-2 border-[#E03A24]'
                           : d.isWeekend
                           ? 'border-r border-slate-200 bg-rose-100 text-rose-950'
-                          : 'border-r border-slate-200 bg-slate-50 text-slate-800'
+                          : 'border-r border-slate-200 bg-slate-50 text-[#0B1F44]'
                       }`}
                     >
                       {d.day}
@@ -489,27 +491,45 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                         </button>
                       </td>
 
-                      {/* NOMBRE Y APELLIDO */}
+                      {/* NOMBRE Y APELLIDO (+ DNI / WhatsApp) */}
                       <td
                         className={`sticky left-[188px] z-10 w-[220px] min-w-[220px] max-w-[220px] ${rowBg} group-hover:bg-blue-50 border-r border-slate-200 p-0`}
                       >
                         <div className="flex items-center">
-                          {canEdit ? (
-                            <InlineCommitInput
-                              value={student.fullName}
-                              allowEmpty={false}
-                              maxLength={120}
-                              onCommit={(val) =>
-                                onUpdateStudentField(student.id, 'fullName', val)
-                              }
-                              ariaLabel="Nombre y apellido del alumno"
-                              className="w-full min-w-0 px-2.5 py-2 bg-transparent font-medium text-slate-900 focus:bg-white focus:outline-2 focus:outline-blue-900 focus:outline-offset-[-2px] truncate"
-                            />
-                          ) : (
-                            <span className="w-full min-w-0 px-2.5 py-2 font-medium text-slate-900 truncate">
-                              {student.fullName}
-                            </span>
-                          )}
+                          <div className="flex-1 min-w-0">
+                            {canEdit ? (
+                              <InlineCommitInput
+                                value={student.fullName}
+                                allowEmpty={false}
+                                maxLength={120}
+                                onCommit={(val) =>
+                                  onUpdateStudentField(student.id, 'fullName', val)
+                                }
+                                ariaLabel="Nombre y apellido del alumno"
+                                className={`w-full min-w-0 px-2.5 ${
+                                  student.dni || student.phone ? 'pt-1.5 pb-0.5' : 'py-2'
+                                } bg-transparent font-medium text-slate-900 focus:bg-white focus:outline-2 focus:outline-[#0B1F44] focus:outline-offset-[-2px] truncate`}
+                              />
+                            ) : (
+                              <div
+                                className={`w-full min-w-0 px-2.5 ${
+                                  student.dni || student.phone ? 'pt-1.5 pb-0.5' : 'py-2'
+                                } font-medium text-slate-900 truncate`}
+                              >
+                                {student.fullName}
+                              </div>
+                            )}
+                            {(student.dni || student.phone) && (
+                              <div className="px-2.5 pb-1 text-[10px] font-mono text-slate-500 truncate">
+                                {[
+                                  student.dni ? `DNI ${student.dni}` : '',
+                                  student.phone ? `WA ${student.phone}` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </div>
+                            )}
+                          </div>
                           {selectedBranch === 'ALL' && student.branch && (
                             <span
                               title={getBranchShortLabel(student.branch)}
@@ -524,7 +544,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                             type="button"
                             onClick={() => onOpenStudentAccount(student.id)}
                             title={`Estado de Cuenta y Boletas de ${student.fullName}`}
-                            className="p-1.5 text-slate-400 hover:text-blue-900 rounded transition-colors cursor-pointer shrink-0"
+                            className="p-1.5 text-slate-400 hover:text-[#0B1F44] rounded transition-colors cursor-pointer shrink-0"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
@@ -671,21 +691,21 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
 
             {/* Sticky Bottom Footer Row: INGRESOS DIARIOS */}
             <tfoot>
-              <tr className="bg-slate-900 text-white font-semibold border-t-2 border-slate-700">
+              <tr className="bg-[#0B1F44] text-white font-semibold border-t-2 border-blue-900">
                 <td
                   colSpan={3}
-                  className="sticky left-0 z-20 w-[408px] min-w-[408px] bg-slate-900 border-r border-slate-700 px-3 py-2.5 text-left text-xs font-bold tracking-wide"
+                  className="sticky left-0 z-20 w-[408px] min-w-[408px] bg-[#0B1F44] border-r border-blue-900/70 px-3 py-2.5 text-left text-xs font-bold tracking-wide"
                 >
                   INGRESOS DIARIOS ({students.length}{' '}
                   {students.length === 1 ? 'alumno' : 'alumnos'})
                 </td>
-                <td className="sticky left-[408px] z-20 w-[104px] min-w-[104px] max-w-[104px] bg-slate-900 border-r border-slate-700 px-2.5 py-2.5 text-right font-mono text-xs tabular-nums text-slate-200 whitespace-nowrap">
+                <td className="sticky left-[408px] z-20 w-[104px] min-w-[104px] max-w-[104px] bg-[#0B1F44] border-r border-blue-900/70 px-2.5 py-2.5 text-right font-mono text-xs tabular-nums text-blue-100 whitespace-nowrap">
                   {formatSoles(summary.totalPensionExpected)}
                 </td>
-                <td className="sticky left-[512px] z-20 w-[112px] min-w-[112px] max-w-[112px] bg-slate-900 border-r border-slate-700 px-2.5 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-emerald-300 whitespace-nowrap">
+                <td className="sticky left-[512px] z-20 w-[112px] min-w-[112px] max-w-[112px] bg-[#0B1F44] border-r border-blue-900/70 px-2.5 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-emerald-300 whitespace-nowrap">
                   {formatSoles(summary.totalPaid)}
                 </td>
-                <td className="sticky left-[624px] z-20 w-[140px] min-w-[140px] max-w-[140px] bg-slate-900 border-r-2 border-slate-600 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.35)] px-2.5 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-rose-300 whitespace-nowrap">
+                <td className="sticky left-[624px] z-20 w-[140px] min-w-[140px] max-w-[140px] bg-[#0B1F44] border-r-2 border-blue-800 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.35)] px-2.5 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-rose-300 whitespace-nowrap">
                   {formatSoles(summary.totalDebt)}
                 </td>
 
@@ -697,18 +717,18 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
                       key={`tot-inc-${d.day}`}
                       className={`px-1 py-2.5 text-right font-mono text-[11px] tabular-nums ${
                         isToday
-                          ? 'border-x-2 border-b-2 border-blue-500 bg-blue-950'
+                          ? 'border-x-2 border-b-2 border-[#E03A24] bg-[#162d59]'
                           : d.isWeekend
-                          ? 'border-r border-slate-700 bg-rose-950/60'
-                          : 'border-r border-slate-700 bg-slate-900'
-                      } ${dayTotal > 0 ? 'text-emerald-300 font-bold' : 'text-slate-500'}`}
+                          ? 'border-r border-blue-900/60 bg-rose-950/60'
+                          : 'border-r border-blue-900/60 bg-[#0B1F44]'
+                      } ${dayTotal > 0 ? 'text-emerald-300 font-bold' : 'text-blue-300/60'}`}
                     >
                       {dayTotal > 0 ? formatCompactNumber(dayTotal) : '0'}
                     </td>
                   );
                 })}
 
-                <td className="sticky right-0 z-20 bg-emerald-800 border-l border-emerald-600 px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-white">
+                <td className="sticky right-0 z-20 bg-emerald-700 border-l border-emerald-500 px-3 py-2.5 text-right font-mono text-xs font-bold tabular-nums text-white">
                   {formatSoles(summary.totalPaid)}
                 </td>
               </tr>

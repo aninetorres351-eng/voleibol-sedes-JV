@@ -82,6 +82,8 @@ export interface StudentPaymentRow {
   branch?: BranchId;
   boleta: string;
   fullName: string;
+  dni?: string;
+  phone?: string;
   pension: number;
   dailyPayments: Record<number, number>;
   order?: number;

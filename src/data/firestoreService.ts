@@ -49,6 +49,8 @@ export interface FirestoreStudentDoc {
   scopeKey: string;
   boleta: string;
   fullName: string;
+  dni: string;
+  phone: string;
   pension: number;
   dailyPayments: Record<number, number>;
   order: number;
@@ -86,6 +88,12 @@ function sanitizeUserRole(raw: unknown): UserRole {
     return raw;
   }
   return 'SOLO_VISTA';
+}
+
+function sanitizeExactDigits(raw: unknown, exactLength: number): string {
+  if (typeof raw !== 'string') return '';
+  const digits = raw.replace(/\D/g, '');
+  return digits.length === exactLength ? digits : '';
 }
 
 function sanitizeDailyMap(raw: Record<string | number, unknown> | undefined): Record<number, number> {
@@ -403,6 +411,8 @@ export function subscribeUserCollections(
           scopeKey: String(data.scopeKey ?? ''),
           boleta: String(data.boleta ?? ''),
           fullName: String(data.fullName ?? ''),
+          dni: sanitizeExactDigits(data.dni, 8),
+          phone: sanitizeExactDigits(data.phone, 9),
           pension: roundCurrency(Number(data.pension ?? 0)),
           dailyPayments: sanitizeDailyMap(data.dailyPayments as Record<string, unknown>),
           order: Number(data.order ?? 0),
@@ -554,6 +564,8 @@ export function buildModalitiesTree(
       branch: stu.branch,
       boleta: stu.boleta,
       fullName: stu.fullName,
+      dni: stu.dni,
+      phone: stu.phone,
       pension: stu.pension,
       dailyPayments: stu.dailyPayments,
       order: stu.order,
@@ -604,6 +616,8 @@ export async function createStudentDoc(
       scopeKey: buildScopeKey(modality, Math.trunc(year)),
       boleta: student.boleta.trim().slice(0, 40),
       fullName: cleanName,
+      dni: sanitizeExactDigits(student.dni ?? '', 8),
+      phone: sanitizeExactDigits(student.phone ?? '', 9),
       pension: Math.max(0, roundCurrency(student.pension)),
       dailyPayments: sanitizeDailyMap(student.dailyPayments),
       order: Math.max(0, order),
@@ -644,6 +658,8 @@ export async function createStudentsBatch(
           scopeKey: buildScopeKey(modality, Math.trunc(year)),
           boleta: item.student.boleta.trim().slice(0, 40),
           fullName: cleanName,
+          dni: sanitizeExactDigits(item.student.dni ?? '', 8),
+          phone: sanitizeExactDigits(item.student.phone ?? '', 9),
           pension: Math.max(0, roundCurrency(item.student.pension)),
           dailyPayments: sanitizeDailyMap(item.student.dailyPayments),
           order: Math.max(0, item.order),
@@ -664,6 +680,8 @@ export async function updateStudentDoc(
   patch: {
     boleta?: string;
     fullName?: string;
+    dni?: string;
+    phone?: string;
     pension?: number;
     dailyPayments?: Record<number, number>;
     order?: number;
@@ -681,6 +699,12 @@ export async function updateStudentDoc(
       const cleanName = patch.fullName.trim().slice(0, 120);
       if (!cleanName) return;
       payload.fullName = cleanName;
+    }
+    if (patch.dni !== undefined) {
+      payload.dni = sanitizeExactDigits(patch.dni, 8);
+    }
+    if (patch.phone !== undefined) {
+      payload.phone = sanitizeExactDigits(patch.phone, 9);
     }
     if (patch.pension !== undefined) {
       payload.pension = Math.max(0, roundCurrency(patch.pension));
@@ -1296,6 +1320,8 @@ export async function restoreBackupToFirestore(
               scopeKey: buildScopeKey(modality, year),
               boleta: (stu.boleta || '').trim().slice(0, 40),
               fullName: cleanName,
+              dni: sanitizeExactDigits(stu.dni ?? '', 8),
+              phone: sanitizeExactDigits(stu.phone ?? '', 9),
               pension: Math.max(0, roundCurrency(Number(stu.pension || 0))),
               dailyPayments: sanitizeDailyMap(stu.dailyPayments),
               order: typeof stu.order === 'number' ? stu.order : idx + 1,

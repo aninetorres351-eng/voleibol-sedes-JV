@@ -91,6 +91,7 @@ import {
   UsersManagementModal,
   type ActiveOperatorInfo,
 } from './components/UserPermissionsModal';
+import { DailyClosingModal } from './components/DailyClosingModal';
 import { exportClubYearToExcel } from './utils/excelExport';
 import { applyGlobalPwaBranding } from './utils/pwaBranding';
 
@@ -131,6 +132,7 @@ export default function App() {
   });
   const [usersModalOpen, setUsersModalOpen] = useState(false);
   const [switchOperatorModalOpen, setSwitchOperatorModalOpen] = useState(false);
+  const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [previewEvidenceMovement, setPreviewEvidenceMovement] =
     useState<MovementRecord | null>(null);
 
@@ -1077,6 +1079,7 @@ export default function App() {
         onLogoChange={handleLogoChange}
         onExportExcel={handleExportExcel}
         isExporting={isExporting}
+        onOpenDailyClosing={() => setDailyClosingOpen(true)}
         onExportJsonBackup={handleExportJsonBackup}
         onImportJsonBackup={handleImportJsonBackup}
         onClearAllData={() => {
@@ -1139,6 +1142,13 @@ export default function App() {
                 })
               );
             }}
+            onUpdateStudentContact={(studentId, dni, phone) => {
+              if (!canEdit) return;
+              void runCloudWrite(() =>
+                updateStudentDoc(workspaceOwnerId, studentId, { dni, phone })
+              );
+              showToast('DNI y Teléfono / WhatsApp actualizados ✓');
+            }}
             onDeleteStudent={(studentId) => {
               if (!isAdmin) return;
               void runCloudWrite(() =>
@@ -1150,6 +1160,8 @@ export default function App() {
               targetBranch,
               boleta,
               fullName,
+              dni,
+              phone,
               pension,
               initialYear,
               initialMonthIndex,
@@ -1183,6 +1195,8 @@ export default function App() {
                 branch: safeBranch,
                 boleta,
                 fullName,
+                dni,
+                phone,
                 pension,
                 dailyPayments:
                   hasInit && initialDay && initialAmount
@@ -1249,6 +1263,8 @@ export default function App() {
                   branch: safeBranch,
                   boleta: '',
                   fullName: item.fullName,
+                  dni: item.dni ?? '',
+                  phone: item.phone ?? '',
                   pension: item.pension,
                   dailyPayments: {},
                 } as StudentPaymentRow,
@@ -1500,6 +1516,17 @@ export default function App() {
         />
       )}
 
+      {/* Daily Closing Report Modal */}
+      {dailyClosingOpen && (
+        <DailyClosingModal
+          isOpen={dailyClosingOpen}
+          movements={movementDocs}
+          selectedBranch={effectiveBranchFilter}
+          activeModality={selectedModality}
+          onClose={() => setDailyClosingOpen(false)}
+        />
+      )}
+
       {/* Users & Permissions Modal (Any Active Administrator) */}
       {isAdmin && usersModalOpen && (
         <UsersManagementModal
@@ -1621,14 +1648,14 @@ export default function App() {
 
       {/* Confirm Clear Modal */}
       {isAdmin && confirmClearOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-[#0B1F44]/60 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div
             role="dialog"
             aria-modal="true"
-            className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-sm w-full p-5 space-y-4"
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-4"
           >
             <div>
-              <h3 className="text-sm font-bold text-slate-900">
+              <h3 className="text-sm font-bold text-[#0B1F44]">
                 ¿Vaciar todos los registros?
               </h3>
               <p className="text-xs text-slate-600 mt-1">
@@ -1647,7 +1674,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleConfirmClearAll()}
-                className="px-3.5 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
+                className="px-3.5 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#c8301c] rounded-lg cursor-pointer"
               >
                 Sí, vaciar todo
               </button>
@@ -1661,7 +1688,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-2.5 rounded-lg shadow-lg border border-slate-700"
+          className="fixed bottom-5 right-5 z-50 bg-[#0B1F44] text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-blue-800"
         >
           {toastMessage}
         </div>

@@ -43,11 +43,14 @@ interface MonthlyViewProps {
     field: 'boleta' | 'fullName' | 'pension',
     value: string | number
   ) => void;
+  onUpdateStudentContact: (studentId: string, dni: string, phone: string) => void;
   onDeleteStudent: (studentId: string) => void;
   onAddStudent: (payload: {
     targetBranch: BranchId;
     boleta: string;
     fullName: string;
+    dni: string;
+    phone: string;
     pension: number;
     initialYear?: number;
     initialMonthIndex?: MonthIndex;
@@ -58,7 +61,7 @@ interface MonthlyViewProps {
     initialEvidence?: EvidenceDraft;
   }) => void;
   onImportStudents: (
-    students: Array<{ fullName: string; pension: number }>,
+    students: Array<{ fullName: string; dni?: string; phone?: string; pension: number }>,
     targetBranch: BranchId
   ) => void;
   onUpdateExpenseConcept: (expenseId: string, concept: string) => void;
@@ -114,6 +117,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
   monthIncomeMovements,
   userRole,
   onUpdateStudentField,
+  onUpdateStudentContact,
   onDeleteStudent,
   onAddStudent,
   onImportStudents,
@@ -209,43 +213,57 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Monthly KPI Strip & View Switch */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white border border-slate-200 rounded-xl px-5 py-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-8 flex-1">
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+      <div className="flex flex-col xl:flex-row xl:items-stretch justify-between gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 flex-1">
+          <div className="bg-gradient-to-br from-white to-emerald-50/70 border border-emerald-300 rounded-2xl px-4 py-3.5 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800">
               Ingresos ({MONTH_NAMES[monthIndex]})
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
+            <div className="text-lg sm:text-xl font-extrabold font-mono text-emerald-700 tabular-nums mt-1">
               {formatSoles(incomeSummary.totalPaid)}
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500">Egresos del Mes</div>
-            <div className="text-lg sm:text-xl font-bold font-mono text-rose-700 tabular-nums mt-0.5">
+          <div className="bg-gradient-to-br from-white to-rose-50/70 border border-rose-300 rounded-2xl px-4 py-3.5 shadow-sm">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-rose-800">
+              Egresos del Mes
+            </div>
+            <div className="text-lg sm:text-xl font-extrabold font-mono text-rose-700 tabular-nums mt-1">
               {formatSoles(expenseSummary.totalExpenses)}
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+          <div
+            className={`rounded-2xl px-4 py-3.5 shadow-sm border ${
+              netBalance >= 0
+                ? 'bg-gradient-to-br from-white to-blue-50/80 border-blue-300'
+                : 'bg-gradient-to-br from-white to-rose-50/80 border-rose-300'
+            }`}
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wide text-[#0B1F44]">
               Saldo Neto del Mes
             </div>
             <div
-              className={`text-lg sm:text-xl font-bold font-mono tabular-nums mt-0.5 ${
-                netBalance >= 0 ? 'text-blue-900' : 'text-rose-700'
+              className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums mt-1 ${
+                netBalance >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
               }`}
             >
               {formatSoles(netBalance)}
             </div>
           </div>
 
-          <div>
-            <div className="text-xs font-medium text-slate-500">
+          <div
+            className={`rounded-2xl px-4 py-3.5 shadow-sm border ${
+              incomeSummary.totalDebt > 0
+                ? 'bg-gradient-to-br from-white to-amber-50/80 border-amber-300'
+                : 'bg-gradient-to-br from-white to-emerald-50/60 border-emerald-300'
+            }`}
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wide text-amber-800">
               Por Cobrar (Adeudos)
             </div>
             <div
-              className={`text-lg sm:text-xl font-bold font-mono tabular-nums mt-0.5 ${
+              className={`text-lg sm:text-xl font-extrabold font-mono tabular-nums mt-1 ${
                 incomeSummary.totalDebt > 0 ? 'text-amber-700' : 'text-emerald-700'
               }`}
             >
@@ -255,7 +273,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
         </div>
 
         {/* Segmented Sub-view Switch */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg self-start lg:self-center shrink-0">
+        <div className="flex items-center gap-1 p-1.5 bg-white border border-slate-200 rounded-2xl shadow-sm self-start xl:self-center shrink-0">
           {(
             [
               { key: 'BOTH', label: 'Ingresos y Egresos' },
@@ -267,10 +285,10 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
               key={mode.key}
               type="button"
               onClick={() => setViewMode(mode.key)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`px-3.5 py-2 text-xs font-bold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 viewMode === mode.key
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+                  ? 'bg-[#0B1F44] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-[#0B1F44] hover:bg-slate-100'
               }`}
             >
               {mode.label}
@@ -285,7 +303,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           {branchBreakdown.map((item) => (
             <div
               key={item.branch}
-              className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col gap-2"
+              className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 shadow-sm flex flex-col gap-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <span
@@ -316,7 +334,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
                   <div className="text-[10px] text-slate-500">Saldo Neto</div>
                   <div
                     className={`font-mono font-bold tabular-nums ${
-                      item.net >= 0 ? 'text-blue-900' : 'text-rose-700'
+                      item.net >= 0 ? 'text-[#0B1F44]' : 'text-rose-700'
                     }`}
                   >
                     {formatSoles(item.net)}
@@ -430,6 +448,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
 
       {accountStudent && (
         <StudentAccountModal
+          key={accountStudent.id}
           isOpen={Boolean(accountStudent)}
           student={accountStudent}
           year={year}
@@ -439,6 +458,9 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           studentMovements={accountStudentMovements}
           userRole={userRole}
           onClose={() => setAccountStudentId(null)}
+          onUpdateStudentContact={(dni, phone) =>
+            onUpdateStudentContact(accountStudent.id, dni, phone)
+          }
           onUpdateInstallment={(mov, nextAmount, nextReceipt, nextMethod) =>
             onUpdateStudentInstallment(
               accountStudent.id,
