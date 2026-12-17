@@ -11,6 +11,7 @@
    - Active `EDITOR` and `SOLO_VISTA` users remain strictly locked to their server-stored `assignedBranch in ['SAN_MIGUEL', 'REBAZA_ACOSTA', 'HUAYCAN']` on every `get`, `list`, `create`, and `update`.
 4. **Temporal & Structural Integrity**: `createdAt` and `updatedAt` must equal `request.time` on create; `ownerId`, `createdAt`, `modality`, `year`, `monthIndex`, `scopeKey`, and existing `branch` are immutable on update.
 5. **Safe Evidence Attachments**: Evidence documents under `/evidences/{evidenceId}` are immutable, allow only `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `application/pdf`, reject SVG/HTML/JS `data:` payloads, and enforce `dataUrl.size() <= 920000`.
+6. **Global Club Branding (`/configuracion/general`)**: Stores only the non-PII compressed club crest (`logoDataUrl` as `null` or validated `data:image/(jpeg|jpg|png|webp|gif);base64,...` `<= 700000` bytes) and `updatedAt`. Public `get` on `general` enables instant loading across all devices and login screens (`allow list: if false`); only active workspace Administrators may create or update it.
 
 ## 2. Adversarial Payloads ("Dirty Dozen")
 1. **Unauthenticated read/write**: `{ auth: null }` -> `PERMISSION_DENIED`

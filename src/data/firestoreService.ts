@@ -111,6 +111,54 @@ export function buildScopeKey(modality: Modality, year: number): string {
   return `${modality}_${year}`;
 }
 
+export function isValidSafeLogoDataUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 20 &&
+    value.length <= 700000 &&
+    /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value)
+  );
+}
+
+export function subscribeGlobalClubConfig(
+  onLogoChange: (logoDataUrl: string | null) => void
+): Unsubscribe {
+  const configRef = doc(db, 'configuracion', 'general');
+  return onSnapshot(
+    configRef,
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onLogoChange(null);
+        return;
+      }
+      const data = snapshot.data();
+      if (isValidSafeLogoDataUrl(data.logoDataUrl)) {
+        onLogoChange(data.logoDataUrl);
+      } else {
+        onLogoChange(null);
+      }
+    },
+    () => {
+      // Fall back gracefully to local/default crest if offline or unavailable
+    }
+  );
+}
+
+export async function saveGlobalClubLogo(logoDataUrl: string | null): Promise<void> {
+  const path = 'configuracion/general';
+  if (logoDataUrl !== null && !isValidSafeLogoDataUrl(logoDataUrl)) {
+    throw new Error('La insignia excede el tamaño máximo permitido o tiene un formato inválido.');
+  }
+  try {
+    await setDoc(doc(db, 'configuracion', 'general'), {
+      logoDataUrl,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function getStaffMembership(
   authUid: string
 ): Promise<StaffMemberLink | null> {

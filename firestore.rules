@@ -89,6 +89,18 @@ service cloud.firestore {
       return isWorkspaceOwner(userId) || isSecondaryAdmin(userId);
     }
 
+    function isActiveGlobalAdmin() {
+      return isPrimaryAdmin()
+        || (isSignedInAny()
+          && exists(staffMemberDocPath())
+          && get(staffMemberDocPath()).data.active == true
+          && get(staffMemberDocPath()).data.role == 'ADMINISTRADOR')
+        || (hasVerifiedEmail()
+          && exists(staffEmailDocPath())
+          && get(staffEmailDocPath()).data.active == true
+          && get(staffEmailDocPath()).data.role == 'ADMINISTRADOR');
+    }
+
     function canReadBranchData(userId, branch) {
       return isAnyWorkspaceAdmin(userId) || (
         hasActiveStaffMembership(userId)
@@ -396,6 +408,36 @@ service cloud.firestore {
         && data.dataUrl.size() <= 920000
         && data.dataUrl.matches('^data:(image/(jpeg|jpg|png|webp|gif)|application/pdf);base64,[A-Za-z0-9+/=]+$')
         && data.createdAt is timestamp;
+    }
+
+    function isValidGlobalConfig(data) {
+      return data.keys().hasAll(['logoDataUrl', 'updatedAt'])
+        && data.keys().hasOnly(['logoDataUrl', 'updatedAt'])
+        && (
+          data.logoDataUrl == null || (
+            data.logoDataUrl is string
+            && data.logoDataUrl.size() > 20
+            && data.logoDataUrl.size() <= 700000
+            && data.logoDataUrl.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+          )
+        )
+        && data.updatedAt is timestamp;
+    }
+
+    // Global club branding configuration (non-PII crest shared across all devices & users)
+    match /configuracion/{configId} {
+      allow get: if configId == 'general';
+      allow list: if false;
+      allow create: if configId == 'general'
+        && isActiveGlobalAdmin()
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if configId == 'general'
+        && isActiveGlobalAdmin()
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['logoDataUrl', 'updatedAt']);
+      allow delete: if false;
     }
 
     // Staff auth-uid directory: each user can read only their own link; Admins can manage non-primary staff

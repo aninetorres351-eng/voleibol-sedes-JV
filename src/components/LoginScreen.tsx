@@ -24,11 +24,13 @@ import {
 } from '../utils/authHelpers';
 
 interface LoginScreenProps {
+  logoDataUrl?: string | null;
   externalError?: string | null;
   onClearExternalError?: () => void;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
+  logoDataUrl,
   externalError,
   onClearExternalError,
 }) => {
@@ -101,11 +103,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm max-w-md w-full p-7 space-y-5">
         {/* Club Branding */}
         <div className="flex flex-col items-center text-center space-y-3">
-          <div className="w-20 h-20 rounded-2xl border border-slate-200 bg-white flex items-center justify-center overflow-hidden shadow-xs">
+          <div className="w-24 h-24 rounded-2xl border border-slate-200 bg-white flex items-center justify-center overflow-hidden shadow-xs">
             {!logoError ? (
               <img
-                src={DEFAULT_LOGO_PATH}
-                alt="Logo Club de Voleibol de Alto Rendimiento"
+                src={logoDataUrl || DEFAULT_LOGO_PATH}
+                alt="Insignia Club de Voleibol de Alto Rendimiento"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoError(true)}
                 className="w-full h-full object-contain p-1.5"

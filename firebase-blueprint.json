@@ -625,9 +625,34 @@
         "dataUrl",
         "createdAt"
       ]
+    },
+    "GlobalClubConfig": {
+      "title": "GlobalClubConfig",
+      "description": "Configuración global compartida del club (insignia/logo principal sincronizado en tiempo real para todos los dispositivos)",
+      "type": "object",
+      "properties": {
+        "logoDataUrl": {
+          "type": "string",
+          "description": "Insignia del club comprimida en Base64 (o null para usar la predeterminada)",
+          "maxLength": 700000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización en servidor"
+        }
+      },
+      "required": [
+        "logoDataUrl",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/configuracion/{configId}": {
+      "schema": { "$ref": "#/entities/GlobalClubConfig" },
+      "description": "Documento global configuracion/general con la insignia compartida del club"
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserLedgerProfile" },
       "description": "Documento raíz del administrador propietario con preferencias activas"

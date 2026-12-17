@@ -35,6 +35,8 @@ import {
   ROLE_LABELS,
   type ActiveOperatorInfo,
 } from './UserPermissionsModal';
+import { compressLogoFileToDataUrl } from '../utils/logoImage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type CloudSyncStatus = 'saved' | 'saving' | 'error';
 
@@ -90,26 +92,25 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
   onSignOut,
 }) => {
   const isAdmin = activeOperator.role === 'ADMINISTRADOR';
-  const isReadOnly = activeOperator.role === 'SOLO_VISTA';
+  const canEditLogo = isAdmin;
   const lockedBranchId = sanitizeBranchId(activeOperator.assignedBranch);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [logoError, setLogoError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLogoError(false);
-        onLogoChange(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+    if (!file || !canEditLogo) return;
+    if (!file.type.startsWith('image/')) return;
+    try {
+      const compressedDataUrl = await compressLogoFileToDataUrl(file);
+      setLogoError(false);
+      onLogoChange(compressedDataUrl);
+    } catch {
+      // Ignore invalid/unreadable images
+    }
   };
 
   const handleBackupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -131,55 +132,55 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
           <div className="relative group shrink-0">
             <button
               type="button"
-              disabled={isReadOnly}
+              disabled={!canEditLogo}
               onClick={() => {
-                if (!isReadOnly) logoInputRef.current?.click();
+                if (canEditLogo) logoInputRef.current?.click();
               }}
               title={
-                isReadOnly
-                  ? 'Logo del Club de Voleibol de Alto Rendimiento'
-                  : 'Clic para subir o cambiar el logo del club'
+                canEditLogo
+                  ? 'Clic para subir o cambiar la insignia global del club'
+                  : 'Insignia oficial del Club de Voleibol de Alto Rendimiento'
               }
-              className={`w-14 h-14 rounded-xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-900 ${
-                isReadOnly ? 'cursor-default' : 'hover:border-blue-900 cursor-pointer'
+              className={`w-20 h-20 rounded-2xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shadow-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-900 ${
+                !canEditLogo ? 'cursor-default' : 'hover:border-blue-900 cursor-pointer'
               }`}
             >
               {!logoError ? (
                 <img
                   src={effectiveLogoSrc}
-                  alt="Logo del Club de Voleibol de Alto Rendimiento"
+                  alt="Insignia del Club de Voleibol de Alto Rendimiento"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoError(true)}
                   className="w-full h-full object-contain p-1"
                 />
               ) : (
-                <div className="w-full h-full bg-slate-900 text-white flex flex-col items-center justify-center text-[10px] font-bold tracking-tight">
+                <div className="w-full h-full bg-slate-900 text-white flex flex-col items-center justify-center text-xs font-bold tracking-tight">
                   <span>VOLEY</span>
                   <span className="text-rose-400">CLUB</span>
                 </div>
               )}
-              {!isReadOnly && (
+              {canEditLogo && (
                 <span className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                  <Camera className="w-4 h-4" />
+                  <Camera className="w-5 h-5" />
                 </span>
               )}
             </button>
             <input
               ref={logoInputRef}
               type="file"
-              accept="image/*"
-              onChange={handleLogoFileChange}
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={(e) => void handleLogoFileChange(e)}
               className="hidden"
-              aria-label="Subir logo del club"
+              aria-label="Subir insignia global del club"
             />
-            {logoDataUrl && !isReadOnly && (
+            {logoDataUrl && canEditLogo && (
               <button
                 type="button"
                 onClick={() => {
                   setLogoError(false);
                   onLogoChange(null);
                 }}
-                title="Restaurar logo predeterminado"
+                title="Restaurar insignia predeterminada"
                 className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-white border border-slate-300 text-slate-600 hover:text-rose-600 hover:border-rose-300 flex items-center justify-center shadow-xs transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -270,6 +271,8 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
               Usuarios y Permisos
             </button>
           )}
+
+          <PWAInstallButton />
 
           <label className="flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-3 py-1.5 text-sm">
             <span className="text-slate-600 font-medium whitespace-nowrap">Año:</span>

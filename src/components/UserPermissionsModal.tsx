@@ -65,6 +65,7 @@ export function getRoleBadgeClasses(role: UserRole): string {
 
 interface UsersManagementModalProps {
   isOpen: boolean;
+  isExactPrimaryAdminSession: boolean;
   primaryOwnerEmail: string;
   primaryOwnerName: string;
   staffUsers: StaffUserRecord[];
@@ -97,6 +98,7 @@ interface UsersManagementModalProps {
 
 export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
   isOpen,
+  isExactPrimaryAdminSession,
   primaryOwnerEmail,
   primaryOwnerName,
   staffUsers,
@@ -117,6 +119,12 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
 
   if (!isOpen) return null;
+
+  const visibleStaffUsers = staffUsers.filter(
+    (u) =>
+      isExactPrimaryAdminSession ||
+      u.usernameOrEmail.trim().toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+  );
 
   const isCreatingAdmin = role === 'ADMINISTRADOR';
   const previewParsed = usernameInput.trim()
@@ -223,14 +231,20 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Primary Account & Current Session Info */}
+          {/* Current Session Info */}
           <div className="bg-blue-50/70 border border-blue-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <ShieldCheck className="w-4 h-4 text-blue-800 shrink-0" />
               <div className="text-xs min-w-0">
-                <div className="font-bold text-slate-900 truncate">
-                  Administrador Principal (Google): {primaryOwnerName || primaryOwnerEmail}
-                </div>
+                {isExactPrimaryAdminSession ? (
+                  <div className="font-bold text-slate-900 truncate">
+                    Administrador Principal (Google): {primaryOwnerName || primaryOwnerEmail}
+                  </div>
+                ) : (
+                  <div className="font-bold text-slate-900 truncate">
+                    Gestión de Usuarios y Permisos
+                  </div>
+                )}
                 <div className="text-slate-600 truncate">
                   Sesión actual:{' '}
                   <strong className="text-slate-900">{activeOperator.fullName}</strong> (
@@ -243,7 +257,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
               </div>
             </div>
 
-            {staffUsers.some((u) => u.active) && (
+            {visibleStaffUsers.some((u) => u.active) && (
               <button
                 type="button"
                 onClick={() => {
@@ -402,7 +416,7 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
           {/* Users List */}
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-              Usuarios Registrados ({staffUsers.length + 1})
+              Usuarios Registrados ({visibleStaffUsers.length + (isExactPrimaryAdminSession ? 1 : 0)})
             </h4>
 
             <div className="border border-slate-200 rounded-xl overflow-x-auto">
@@ -418,53 +432,55 @@ export const UsersManagementModal: React.FC<UsersManagementModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {/* Fixed Protected Row: Primary Administrator */}
-                  <tr className="bg-blue-50/40">
-                    <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
-                      {primaryOwnerName || 'Administrador Principal'}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-mono text-slate-800">{primaryOwnerEmail}</div>
-                      <div className="text-[10px] text-blue-800 font-medium">
-                        Cuenta Google Principal
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-md border bg-blue-100 text-blue-950 border-blue-300">
-                        <ShieldCheck className="w-3 h-3" />
-                        Administrador Principal
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-md border bg-blue-50 text-blue-900 border-blue-200">
-                        <Layers className="w-3 h-3" />
-                        Todas las Sedes
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                      <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200">
-                        Activo
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <span
-                        title="El Administrador Principal está protegido y no puede ser eliminado"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded"
-                      >
-                        <Lock className="w-3 h-3" />
-                        Protegido
-                      </span>
-                    </td>
-                  </tr>
+                  {/* Fixed Protected Row: Primary Administrator (ONLY visible to ltorresvargas41@gmail.com) */}
+                  {isExactPrimaryAdminSession && (
+                    <tr className="bg-blue-50/40">
+                      <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                        {primaryOwnerName || 'Administrador Principal'}
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-mono text-slate-800">{primaryOwnerEmail}</div>
+                        <div className="text-[10px] text-blue-800 font-medium">
+                          Cuenta Google Principal
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-md border bg-blue-100 text-blue-950 border-blue-300">
+                          <ShieldCheck className="w-3 h-3" />
+                          Administrador Principal
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-md border bg-blue-50 text-blue-900 border-blue-200">
+                          <Layers className="w-3 h-3" />
+                          Todas las Sedes
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200">
+                          Activo
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <span
+                          title="El Administrador Principal está protegido y no puede ser eliminado"
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-500 bg-slate-100 border border-slate-200 rounded"
+                        >
+                          <Lock className="w-3 h-3" />
+                          Protegido
+                        </span>
+                      </td>
+                    </tr>
+                  )}
 
-                  {staffUsers.length === 0 ? (
+                  {visibleStaffUsers.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="py-6 px-4 text-center text-slate-500">
                         Aún no has creado administradores adicionales ni encargados de sede. Usa el formulario superior para registrar uno.
                       </td>
                     </tr>
                   ) : (
-                    staffUsers.map((stu, idx) => {
+                    visibleStaffUsers.map((stu, idx) => {
                       const isRowAdmin = stu.role === 'ADMINISTRADOR';
                       const safeBranch = sanitizeBranchId(stu.assignedBranch);
                       const hasDifferentAlias =

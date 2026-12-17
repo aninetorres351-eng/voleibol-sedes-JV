@@ -49,6 +49,8 @@ import {
   getUserProfileReadOnly,
   resolveStaffMembershipForUser,
   restoreBackupToFirestore,
+  saveGlobalClubLogo,
+  subscribeGlobalClubConfig,
   subscribeUserCollections,
   updateExpenseDoc,
   updateMovementDoc,
@@ -90,6 +92,7 @@ import {
   type ActiveOperatorInfo,
 } from './components/UserPermissionsModal';
 import { exportClubYearToExcel } from './utils/excelExport';
+import { applyGlobalPwaBranding } from './utils/pwaBranding';
 
 const ACTIVE_STAFF_SESSION_KEY = 'club_voleibol_active_staff_id';
 
@@ -177,6 +180,20 @@ export default function App() {
     });
     return unsub;
   }, []);
+
+  // Global club insignia subscription from Firestore (configuracion/general) for ALL users & devices
+  useEffect(() => {
+    const unsub = subscribeGlobalClubConfig((cloudLogo) => {
+      setLogoDataUrl(cloudLogo);
+      saveLocalLogo(cloudLogo);
+    });
+    return unsub;
+  }, []);
+
+  // Sync dynamic favicon, apple-touch-icon, and PWA manifest icons with the global club insignia
+  useEffect(() => {
+    void applyGlobalPwaBranding(logoDataUrl);
+  }, [logoDataUrl]);
 
   const isPrimaryGoogleSession = useMemo(
     () => isPrimaryAdminUser(user),
@@ -661,10 +678,20 @@ export default function App() {
   };
 
   const handleLogoChange = (dataUrl: string | null) => {
-    if (!canEdit) return;
+    if (!isAdmin) return;
     setLogoDataUrl(dataUrl);
     saveLocalLogo(dataUrl);
-    showToast(dataUrl ? 'Logo del club actualizado' : 'Logo predeterminado restaurado');
+    void runCloudWrite(() => saveGlobalClubLogo(dataUrl))
+      .then(() => {
+        showToast(
+          dataUrl
+            ? 'Insignia global del club guardada en la nube ✓'
+            : 'Insignia predeterminada restaurada para todos los dispositivos'
+        );
+      })
+      .catch(() => {
+        showToast('No se pudo guardar la insignia en la nube');
+      });
   };
 
   const recordMovement = useCallback(
@@ -1006,6 +1033,7 @@ export default function App() {
   if (!user) {
     return (
       <LoginScreen
+        logoDataUrl={logoDataUrl}
         externalError={authError}
         onClearExternalError={() => setAuthError(null)}
       />
@@ -1476,6 +1504,11 @@ export default function App() {
       {isAdmin && usersModalOpen && (
         <UsersManagementModal
           isOpen={usersModalOpen}
+          isExactPrimaryAdminSession={Boolean(
+            isPrimaryGoogleSession &&
+              !activeStaffId &&
+              user.email?.trim().toLowerCase() === ADMIN_EMAIL
+          )}
           primaryOwnerEmail={ADMIN_EMAIL}
           primaryOwnerName={
             isPrimaryGoogleSession
