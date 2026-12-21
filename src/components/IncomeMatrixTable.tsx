@@ -25,6 +25,7 @@ import { formatCompactNumber, formatSoles, MONTH_NAMES, roundCurrency } from '..
 import {
   getBranchBadgeClasses,
   getBranchFilterLabel,
+  getBranchLogo,
   getBranchShortLabel,
 } from '../utils/branches';
 import {
@@ -82,6 +83,7 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
 }) => {
   const canEdit = userRole !== 'SOLO_VISTA';
   const canDelete = userRole === 'ADMINISTRADOR';
+  const branchLogo = getBranchLogo(selectedBranch);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
@@ -185,15 +187,26 @@ export const IncomeMatrixTable: React.FC<IncomeMatrixTableProps> = ({
     <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       {/* Section Header & Controls */}
       <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#0B1F44]/[0.04] via-slate-50 to-white">
-        <div>
-          <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
-            INGRESOS - COBROS DE PENSIONES ({modality} · {getBranchFilterLabel(selectedBranch)} · {MONTH_NAMES[monthIndex]} {year})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {canEdit
-              ? 'Haz clic en una celda de día para cobrar con N° de Boleta, o en Boletas / Detalle para ver el historial del alumno'
-              : 'Modo Solo Vista · Haz clic en Boletas / Detalle para consultar el estado de cuenta del alumno'}
-          </p>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {branchLogo && (
+            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+              <img
+                src={branchLogo}
+                alt={`Escudo ${getBranchFilterLabel(selectedBranch)}`}
+                className="w-full h-full object-contain"
+              />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
+              INGRESOS - COBROS DE PENSIONES ({modality} · {getBranchFilterLabel(selectedBranch)} · {MONTH_NAMES[monthIndex]} {year})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {canEdit
+                ? 'Haz clic en una celda de día para cobrar con N° de Boleta, o en Boletas / Detalle para ver el historial del alumno'
+                : 'Modo Solo Vista · Haz clic en Boletas / Detalle para consultar el estado de cuenta del alumno'}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

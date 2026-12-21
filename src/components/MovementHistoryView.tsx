@@ -24,6 +24,7 @@ import {
   getBranchBadgeClasses,
   getBranchFilterLabel,
   getBranchLabel,
+  getBranchLogo,
   getBranchShortLabel,
   sanitizeBranchId,
 } from '../utils/branches';
@@ -56,6 +57,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
 
   const isAdmin = userRole === 'ADMINISTRADOR';
   const canDelete = isAdmin;
+  const branchLogo = getBranchLogo(selectedBranch);
 
   // Enforce active branch scope from top bar (non-admins are already locked)
   const branchScopedMovements = useMemo(() => {
@@ -119,14 +121,27 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
       {/* Header & Summary Strip */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm px-5 py-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F44] tracking-tight flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#E03A24]" />
-              HISTORIAL DE MOVIMIENTOS · {getBranchFilterLabel(selectedBranch)}
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Registro cronológico automático con fecha, hora exacta y comprobantes adjuntos (del más reciente al más antiguo)
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {branchLogo && (
+              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src={branchLogo}
+                  alt={`Escudo ${getBranchFilterLabel(selectedBranch)}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#0B1F44] tracking-tight flex items-center gap-2">
+                {!branchLogo && <Clock className="w-4 h-4 text-[#E03A24] shrink-0" />}
+                <span>
+                  HISTORIAL DE MOVIMIENTOS · {getBranchFilterLabel(selectedBranch)}
+                </span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Registro cronológico automático con fecha, hora exacta y comprobantes adjuntos (del más reciente al más antiguo)
+              </p>
+            </div>
           </div>
 
           <div className="text-xs text-slate-500 font-medium tabular-nums">

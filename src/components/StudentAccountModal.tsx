@@ -21,7 +21,7 @@ import type {
   UserRole,
 } from '../types/club';
 import { formatSoles, MONTH_NAMES, roundCurrency } from '../utils/calendar';
-import { getBranchLabel } from '../utils/branches';
+import { getBranchLabel, getBranchLogo } from '../utils/branches';
 import {
   getStudentCredit,
   getStudentDebt,
@@ -152,9 +152,19 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
         {/* Header */}
         <div className="px-5 py-4 bg-[#0B1F44] text-white flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0 shadow-xs">
-              <ReceiptText className="w-4 h-4" />
-            </div>
+            {getBranchLogo(student.branch) ? (
+              <div className="w-10 h-10 rounded-lg bg-white p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src={getBranchLogo(student.branch)!}
+                  alt={`Escudo ${getBranchLabel(student.branch)}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <ReceiptText className="w-4 h-4" />
+              </div>
+            )}
             <div className="min-w-0">
               <h3
                 id="student-account-title"

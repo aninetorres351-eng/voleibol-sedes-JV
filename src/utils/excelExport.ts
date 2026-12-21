@@ -10,6 +10,7 @@ import { getMonthDays, MONTH_NAMES } from './calendar';
 import {
   getBranchFilterLabel,
   getBranchFilterSlug,
+  getBranchLogo,
   getBranchShortLabel,
   sanitizeBranchId,
 } from './branches';
@@ -43,6 +44,71 @@ const THIN_BORDER: Partial<ExcelJS.Borders> = {
   right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
 };
 
+async function loadImageAsBase64(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  } catch {
+    return null;
+  }
+}
+
+function applySheetTitleBanner(
+  sheet: ExcelJS.Worksheet,
+  lastColLetter: string,
+  text: string,
+  fillArgb: string,
+  logoImageId: number | null,
+  logoSize: { width: number; height: number }
+): void {
+  if (logoImageId !== null) {
+    const logoCell = sheet.getCell('A1');
+    logoCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFFFFFFF' },
+    };
+    logoCell.border = THIN_BORDER;
+
+    sheet.mergeCells(`B1:${lastColLetter}1`);
+    const titleCell = sheet.getCell('B1');
+    titleCell.value = text;
+    titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    titleCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: fillArgb },
+    };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    sheet.getRow(1).height = 44;
+
+    sheet.addImage(logoImageId, {
+      tl: { col: 0.12, row: 0.08 },
+      ext: logoSize,
+    });
+  } else {
+    sheet.mergeCells(`A1:${lastColLetter}1`);
+    const titleCell = sheet.getCell('A1');
+    titleCell.value = text;
+    titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
+    titleCell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: fillArgb },
+    };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    sheet.getRow(1).height = 28;
+  }
+}
+
 export async function exportClubYearToExcel(
   year: number,
   yearData: YearLedgerData | undefined,
@@ -54,6 +120,22 @@ export async function exportClubYearToExcel(
   workbook.creator = 'Club de Voleibol de Alto Rendimiento';
   workbook.created = new Date();
   const branchTitle = getBranchFilterLabel(branchFilter);
+
+  const branchLogoUrl = getBranchLogo(branchFilter);
+  const logoSize =
+    branchFilter === 'REBAZA_ACOSTA'
+      ? { width: 50, height: 48 }
+      : { width: 48, height: 48 };
+  let logoImageId: number | null = null;
+  if (branchLogoUrl) {
+    const base64 = await loadImageAsBase64(branchLogoUrl);
+    if (base64) {
+      const extension: 'jpeg' | 'png' = branchLogoUrl.toLowerCase().endsWith('.png')
+        ? 'png'
+        : 'jpeg';
+      logoImageId = workbook.addImage({ base64, extension });
+    }
+  }
 
   // Create 12 monthly sheets
   for (let m = 0; m < 12; m++) {
@@ -73,17 +155,14 @@ export async function exportClubYearToExcel(
     const lastColLetter = getColLetter(totalPaidCol);
 
     // Title Banner
-    sheet.mergeCells(`A1:${lastColLetter}1`);
-    const titleCell = sheet.getCell('A1');
-    titleCell.value = `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - CONTROL DE INGRESOS Y EGRESOS (${monthName} ${year})`;
-    titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
-    titleCell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF0F172A' },
-    };
-    titleCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-    sheet.getRow(1).height = 28;
+    applySheetTitleBanner(
+      sheet,
+      lastColLetter,
+      `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - CONTROL DE INGRESOS Y EGRESOS (${monthName} ${year})`,
+      'FF0F172A',
+      logoImageId,
+      logoSize
+    );
 
     // Income Section Header
     sheet.mergeCells(`A3:${lastColLetter}3`);
@@ -123,7 +202,8 @@ export async function exportClubYearToExcel(
       };
       c.border = THIN_BORDER;
       sheet.getCell(5, fh.col).border = THIN_BORDER;
-      sheet.getColumn(fh.col).width = fh.width;
+      sheet.getColumn(fh.col).width =
+        fh.col === 1 && logoImageId !== null ? 9 : fh.width;
     }
 
     // Day Headers
@@ -518,13 +598,14 @@ export async function exportClubYearToExcel(
 
   // Final Sheet: INGRESOS Y EGRESOS TOTAL
   const totalSheet = workbook.addWorksheet('INGRESOS Y EGRESOS TOTAL');
-  totalSheet.mergeCells('A1:G1');
-  const tTitle = totalSheet.getCell('A1');
-  tTitle.value = `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - RESUMEN ANUAL ${year}`;
-  tTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
-  tTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
-  tTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  totalSheet.getRow(1).height = 28;
+  applySheetTitleBanner(
+    totalSheet,
+    'G',
+    `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - RESUMEN ANUAL ${year}`,
+    'FF1E3A8A',
+    logoImageId,
+    logoSize
+  );
 
   const headers = [
     { title: 'MES', width: 16, align: 'left' as const },
@@ -617,13 +698,14 @@ export async function exportClubYearToExcel(
 
   // Additional Sheet: Historial_Movimientos
   const historySheet = workbook.addWorksheet('Historial_Movimientos');
-  historySheet.mergeCells('A1:J1');
-  const hTitle = historySheet.getCell('A1');
-  hTitle.value = `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - HISTORIAL DE MOVIMIENTOS (${year})`;
-  hTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
-  hTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
-  hTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
-  historySheet.getRow(1).height = 28;
+  applySheetTitleBanner(
+    historySheet,
+    'J',
+    `CLUB DE VOLEIBOL DE ALTO RENDIMIENTO [${modality} · ${branchTitle}] - HISTORIAL DE MOVIMIENTOS (${year})`,
+    'FF0F172A',
+    logoImageId,
+    logoSize
+  );
 
   const historyHeaders = [
     { title: 'FECHA', width: 14, align: 'center' as const },

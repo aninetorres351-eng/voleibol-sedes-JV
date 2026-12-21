@@ -26,6 +26,7 @@ import {
   getBranchBadgeClasses,
   getBranchFilterLabel,
   getBranchLabel,
+  getBranchLogo,
   getBranchShortLabel,
   sanitizeBranchId,
 } from '../utils/branches';
@@ -82,6 +83,7 @@ export const DailyClosingModal: React.FC<DailyClosingModalProps> = ({
   const [dateStr, setDateStr] = useState<string>(() => getTodayDateString());
   const [modalityScope, setModalityScope] = useState<ModalityScope>('ALL');
   const [copied, setCopied] = useState(false);
+  const branchLogo = getBranchLogo(selectedBranch);
 
   const parsedDate = useMemo(() => parseIsoDate(dateStr), [dateStr]);
   const targetDateLabel = useMemo(
@@ -268,9 +270,19 @@ export const DailyClosingModal: React.FC<DailyClosingModalProps> = ({
         {/* Top Navy Header */}
         <div className="px-5 py-4 bg-[#0B1F44] text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-xl bg-[#E03A24] text-white flex items-center justify-center shrink-0 shadow-xs">
-              <FileCheck2 className="w-5 h-5" />
-            </div>
+            {branchLogo ? (
+              <div className="w-11 h-11 rounded-xl bg-white p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src={branchLogo}
+                  alt={`Escudo ${getBranchFilterLabel(selectedBranch)}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-10 h-10 rounded-xl bg-[#E03A24] text-white flex items-center justify-center shrink-0 shadow-xs">
+                <FileCheck2 className="w-5 h-5" />
+              </div>
+            )}
             <div className="min-w-0">
               <h3
                 id="daily-closing-title"

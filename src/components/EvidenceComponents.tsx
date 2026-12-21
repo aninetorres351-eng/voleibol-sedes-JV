@@ -15,7 +15,7 @@ import {
   formatFileSize,
   processEvidenceFile,
 } from '../utils/evidence';
-import { getBranchLabel } from '../utils/branches';
+import { getBranchLabel, getBranchLogo } from '../utils/branches';
 import { formatSoles } from '../utils/calendar';
 
 interface EvidenceAttachmentInputProps {
@@ -237,13 +237,23 @@ export const EvidencePreviewModal: React.FC<EvidencePreviewModalProps> = ({
         {/* Header */}
         <div className="px-5 py-3.5 bg-[#0B1F44] text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0">
-              {isPdf ? (
-                <FileText className="w-4 h-4" />
-              ) : (
-                <FileImage className="w-4 h-4" />
-              )}
-            </div>
+            {getBranchLogo(movement.branch) ? (
+              <div className="w-10 h-10 rounded-lg bg-white p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src={getBranchLogo(movement.branch)!}
+                  alt={`Escudo ${getBranchLabel(movement.branch)}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-9 h-9 rounded-lg bg-[#E03A24] text-white flex items-center justify-center shrink-0">
+                {isPdf ? (
+                  <FileText className="w-4 h-4" />
+                ) : (
+                  <FileImage className="w-4 h-4" />
+                )}
+              </div>
+            )}
             <div className="min-w-0">
               <h3
                 id="evidence-viewer-title"

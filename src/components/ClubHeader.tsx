@@ -1,7 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Building2,
-  Camera,
   Clock,
   CloudCheck,
   CloudUpload,
@@ -9,11 +7,9 @@ import {
   FileCheck2,
   FileSpreadsheet,
   GraduationCap,
-  Layers,
   Lock,
   LogOut,
   MapPin,
-  RotateCcw,
   Shield,
   Sun,
   Trash2,
@@ -29,6 +25,7 @@ import {
   BRANCH_LABELS,
   BRANCH_SHORT_LABELS,
   getBranchFilterLabel,
+  getBranchLogo,
   sanitizeBranchId,
 } from '../utils/branches';
 import {
@@ -36,7 +33,6 @@ import {
   ROLE_LABELS,
   type ActiveOperatorInfo,
 } from './UserPermissionsModal';
-import { compressLogoFileToDataUrl } from '../utils/logoImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
 export type CloudSyncStatus = 'saved' | 'saving' | 'error';
@@ -79,7 +75,7 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
   activeTab,
   onTabChange,
   logoDataUrl,
-  onLogoChange,
+  onLogoChange: _onLogoChange,
   onExportExcel,
   isExporting,
   onOpenDailyClosing,
@@ -95,26 +91,10 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
   onSignOut,
 }) => {
   const isAdmin = activeOperator.role === 'ADMINISTRADOR';
-  const canEditLogo = isAdmin;
   const lockedBranchId = sanitizeBranchId(activeOperator.assignedBranch);
-  const logoInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
-  const [logoError, setLogoError] = useState(false);
+  const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-
-  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !canEditLogo) return;
-    if (!file.type.startsWith('image/')) return;
-    try {
-      const compressedDataUrl = await compressLogoFileToDataUrl(file);
-      setLogoError(false);
-      onLogoChange(compressedDataUrl);
-    } catch {
-      // Ignore invalid/unreadable images
-    }
-  };
 
   const handleBackupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -124,7 +104,9 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
     e.target.value = '';
   };
 
-  const effectiveLogoSrc = logoDataUrl || DEFAULT_LOGO_PATH;
+  const activeBranchForLogo: BranchFilter = isAdmin ? selectedBranch : lockedBranchId;
+  const effectiveLogoSrc = getBranchLogo(activeBranchForLogo) || logoDataUrl || DEFAULT_LOGO_PATH;
+  const logoError = failedLogoSrc === effectiveLogoSrc;
 
   return (
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
@@ -133,28 +115,18 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
           {/* Club Logo + Title */}
           <div className="flex items-center gap-4 min-w-0">
-            <div className="relative group shrink-0">
-              <button
-                type="button"
-                disabled={!canEditLogo}
-                onClick={() => {
-                  if (canEditLogo) logoInputRef.current?.click();
-                }}
-                title={
-                  canEditLogo
-                    ? 'Clic para subir o cambiar la insignia global del club'
-                    : 'Insignia oficial del Club de Voleibol de Alto Rendimiento'
-                }
-                className={`w-20 h-20 rounded-2xl border-2 border-white/25 bg-white overflow-hidden flex items-center justify-center shadow-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E03A24] ${
-                  !canEditLogo ? 'cursor-default' : 'hover:border-[#E03A24] cursor-pointer'
-                }`}
+            <div className="relative shrink-0">
+              <div
+                title={`Logo oficial de ${getBranchFilterLabel(activeBranchForLogo)}`}
+                className="w-20 h-20 rounded-2xl border-2 border-white/25 bg-white overflow-hidden flex items-center justify-center shadow-md"
               >
                 {!logoError ? (
                   <img
+                    key={effectiveLogoSrc}
                     src={effectiveLogoSrc}
-                    alt="Insignia del Club de Voleibol de Alto Rendimiento"
+                    alt={`Logo oficial ${getBranchFilterLabel(activeBranchForLogo)}`}
                     referrerPolicy="no-referrer"
-                    onError={() => setLogoError(true)}
+                    onError={() => setFailedLogoSrc(effectiveLogoSrc)}
                     className="w-full h-full object-contain p-1"
                   />
                 ) : (
@@ -163,33 +135,7 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
                     <span className="text-[#E03A24]">CLUB</span>
                   </div>
                 )}
-                {canEditLogo && (
-                  <span className="absolute inset-0 bg-[#0B1F44]/65 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                    <Camera className="w-5 h-5" />
-                  </span>
-                )}
-              </button>
-              <input
-                ref={logoInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                onChange={(e) => void handleLogoFileChange(e)}
-                className="hidden"
-                aria-label="Subir insignia global del club"
-              />
-              {logoDataUrl && canEditLogo && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLogoError(false);
-                    onLogoChange(null);
-                  }}
-                  title="Restaurar insignia predeterminada"
-                  className="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-white border border-slate-300 text-slate-700 hover:text-[#E03A24] hover:border-[#E03A24] flex items-center justify-center shadow-xs transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                </button>
-              )}
+              </div>
             </div>
 
             <div className="min-w-0">
@@ -466,18 +412,30 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5">
                   {BRANCH_IDS.map((bId) => {
                     const isActive = selectedBranch === bId;
+                    const branchLogo = getBranchLogo(bId);
+                    const isRebaza = bId === 'REBAZA_ACOSTA';
                     return (
                       <button
                         key={bId}
                         type="button"
                         onClick={() => onBranchChange(bId)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           isActive
                             ? 'bg-[#0B1F44] text-white border-[#0B1F44] shadow-xs'
                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100 hover:text-[#0B1F44]'
                         }`}
                       >
-                        <Building2 className="w-3.5 h-3.5 shrink-0" />
+                        <span
+                          className={`w-6 h-6 ${
+                            isRebaza ? 'rounded-md' : 'rounded-full'
+                          } bg-white flex items-center justify-center overflow-hidden shrink-0 ring-1 ring-slate-200/90 p-0.5`}
+                        >
+                          <img
+                            src={branchLogo}
+                            alt={`Logo ${BRANCH_SHORT_LABELS[bId]}`}
+                            className="w-full h-full object-contain"
+                          />
+                        </span>
                         {BRANCH_SHORT_LABELS[bId]}
                       </button>
                     );
@@ -486,24 +444,41 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
                   <button
                     type="button"
                     onClick={() => onBranchChange('ALL')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       selectedBranch === 'ALL'
                         ? 'bg-[#0B1F44] text-white border-[#0B1F44] shadow-xs'
                         : 'bg-blue-50 text-[#0B1F44] border-blue-200 hover:bg-blue-100'
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span className="w-6 h-6 rounded-full bg-white flex items-center justify-center overflow-hidden shrink-0 ring-1 ring-slate-200/90 p-0.5">
+                      <img
+                        src={getBranchLogo('ALL')}
+                        alt="Logo JV Club de Voleibol"
+                        className="w-full h-full object-contain"
+                      />
+                    </span>
                     Todas las Sedes (Consolidado Admin)
                   </button>
                 </div>
               ) : (
                 <div
                   title="Sede bloqueada según tu usuario asignado"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#0B1F44] text-white border border-[#0B1F44] rounded-lg whitespace-nowrap shrink-0 select-none"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[#0B1F44] text-white border border-[#0B1F44] rounded-lg whitespace-nowrap shrink-0 select-none"
                 >
-                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span
+                    className={`w-6 h-6 ${
+                      lockedBranchId === 'REBAZA_ACOSTA' ? 'rounded-md' : 'rounded-full'
+                    } bg-white flex items-center justify-center overflow-hidden shrink-0 p-0.5`}
+                  >
+                    <img
+                      src={getBranchLogo(lockedBranchId)}
+                      alt={`Logo ${BRANCH_SHORT_LABELS[lockedBranchId]}`}
+                      className="w-full h-full object-contain"
+                    />
+                  </span>
                   <span>{BRANCH_LABELS[lockedBranchId]}</span>
-                  <span className="text-[10px] font-medium text-blue-200">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-200">
+                    <Lock className="w-3 h-3 text-amber-300 shrink-0" />
                     (Sede Asignada)
                   </span>
                 </div>

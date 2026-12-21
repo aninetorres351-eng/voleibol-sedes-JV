@@ -12,6 +12,7 @@ import { formatCompactNumber, formatSoles, MONTH_NAMES, roundCurrency } from '..
 import {
   getBranchBadgeClasses,
   getBranchFilterLabel,
+  getBranchLogo,
   getBranchShortLabel,
 } from '../utils/branches';
 import { getExpenseRowTotal, getMonthlyExpenseSummary } from '../utils/calculations';
@@ -50,6 +51,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
 }) => {
   const canEdit = userRole !== 'SOLO_VISTA';
   const canDelete = userRole === 'ADMINISTRADOR';
+  const branchLogo = getBranchLogo(selectedBranch);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [editingCell, setEditingCell] = useState<{
@@ -138,13 +140,24 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
     <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
       {/* Header */}
       <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-[#E03A24]/[0.05] via-rose-50/40 to-white">
-        <div>
-          <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
-            EGRESOS MES DE {MONTH_NAMES[monthIndex]} ({modality} · {getBranchFilterLabel(selectedBranch)} · {year})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Registro diario de gastos operativos, alquileres, materiales y arbitrajes
-          </p>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {branchLogo && (
+            <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+              <img
+                src={branchLogo}
+                alt={`Escudo ${getBranchFilterLabel(selectedBranch)}`}
+                className="w-full h-full object-contain"
+              />
+            </div>
+          )}
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44] tracking-tight">
+              EGRESOS MES DE {MONTH_NAMES[monthIndex]} ({modality} · {getBranchFilterLabel(selectedBranch)} · {year})
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Registro diario de gastos operativos, alquileres, materiales y arbitrajes
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

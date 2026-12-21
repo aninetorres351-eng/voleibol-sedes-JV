@@ -106,7 +106,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <div className="w-24 h-24 rounded-2xl border-2 border-[#0B1F44]/15 bg-white flex items-center justify-center overflow-hidden shadow-md">
             {!logoError ? (
               <img
-                src={logoDataUrl || DEFAULT_LOGO_PATH}
+                src={DEFAULT_LOGO_PATH || logoDataUrl || undefined}
                 alt="Insignia Club de Voleibol de Alto Rendimiento"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoError(true)}

@@ -13,6 +13,7 @@ import {
   getBranchBadgeClasses,
   getBranchFilterLabel,
   getBranchLabel,
+  getBranchLogo,
 } from '../utils/branches';
 import { getAnnualSummary } from '../utils/calculations';
 
@@ -50,6 +51,7 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
 }) => {
   const [hoveredMonth, setHoveredMonth] = useState<number | null>(null);
   const [hoveredLineMonth, setHoveredLineMonth] = useState<number | null>(null);
+  const branchLogo = getBranchLogo(selectedBranch);
 
   const annual = useMemo(
     () => getAnnualSummary(yearData, year),
@@ -498,13 +500,24 @@ export const AnnualSummaryView: React.FC<AnnualSummaryViewProps> = ({
       {/* Consolidated 12-Month Table */}
       <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 bg-gradient-to-r from-[#0B1F44]/[0.04] to-white flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44]">
-              INGRESOS Y EGRESOS TOTAL · {modality} · {getBranchFilterLabel(selectedBranch)} ({year})
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Consolidado de los 12 meses · Haz clic en cualquier mes para abrir su detalle diario
-            </p>
+          <div className="flex items-center gap-3 min-w-0">
+            {branchLogo && (
+              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 p-0.5 flex items-center justify-center shrink-0 shadow-xs overflow-hidden">
+                <img
+                  src={branchLogo}
+                  alt={`Escudo ${getBranchFilterLabel(selectedBranch)}`}
+                  className="w-full h-full object-contain"
+                />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F44]">
+                INGRESOS Y EGRESOS TOTAL · {modality} · {getBranchFilterLabel(selectedBranch)} ({year})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Consolidado de los 12 meses · Haz clic en cualquier mes para abrir su detalle diario
+              </p>
+            </div>
           </div>
         </div>
 

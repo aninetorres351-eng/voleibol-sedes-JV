@@ -3,8 +3,7 @@ import { createEmptyYearLedger } from '../utils/calculations';
 
 const LOGO_STORAGE_KEY = 'club_voleibol_logo_v1';
 
-export const DEFAULT_LOGO_PATH =
-  '/src/assets/images/club_volleyball_crest_1797421504934.jpg';
+export const DEFAULT_LOGO_PATH = '/assets/aistudio/jv-_c228b888.jpeg';
 export const DEFAULT_YEAR = 2027;
 export const DEFAULT_MODALITY: Modality = 'ACADEMIA';
 

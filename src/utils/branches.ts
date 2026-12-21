@@ -60,6 +60,20 @@ export function getBranchFilterSlug(filter: BranchFilter): string {
   return BRANCH_SLUGS[filter];
 }
 
+export const JV_CLUB_LOGO_PATH = '/assets/aistudio/jv-_c228b888.jpeg';
+export const REBAZA_ACOSTA_LOGO_PATH = '/assets/aistudio/rebaza_273db809.jpeg';
+
+export const BRANCH_LOGOS: Record<BranchId, string> = {
+  SAN_MIGUEL: JV_CLUB_LOGO_PATH,
+  REBAZA_ACOSTA: REBAZA_ACOSTA_LOGO_PATH,
+  HUAYCAN: JV_CLUB_LOGO_PATH,
+};
+
+export function getBranchLogo(branch?: BranchFilter): string {
+  if (!branch || branch === 'ALL') return JV_CLUB_LOGO_PATH;
+  return BRANCH_LOGOS[branch] ?? JV_CLUB_LOGO_PATH;
+}
+
 export function getBranchBadgeClasses(branch?: BranchId): string {
   const b = sanitizeBranchId(branch);
   if (b === 'SAN_MIGUEL') {

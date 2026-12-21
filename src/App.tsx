@@ -64,6 +64,7 @@ import {
   DEFAULT_BRANCH,
   getBranchFilterLabel,
   getBranchLabel,
+  getBranchLogo,
   sanitizeBranchFilter,
   sanitizeBranchId,
 } from './utils/branches';
@@ -192,10 +193,10 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Sync dynamic favicon, apple-touch-icon, and PWA manifest icons with the global club insignia
+  // Sync dynamic favicon, apple-touch-icon, and PWA manifest icons with the official club logo
   useEffect(() => {
-    void applyGlobalPwaBranding(logoDataUrl);
-  }, [logoDataUrl]);
+    void applyGlobalPwaBranding(DEFAULT_LOGO_PATH);
+  }, []);
 
   const isPrimaryGoogleSession = useMemo(
     () => isPrimaryAdminUser(user),
@@ -1054,15 +1055,16 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col relative">
-      {/* Subtle Centered Club Logo Watermark */}
+      {/* Subtle Centered Dynamic Branch Logo Watermark */}
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-[25] pointer-events-none flex items-center justify-center overflow-hidden"
+        className="fixed inset-x-0 top-[156px] bottom-0 z-[25] pointer-events-none flex items-center justify-center overflow-hidden p-8"
       >
         <img
-          src={logoDataUrl || DEFAULT_LOGO_PATH}
+          key={getBranchLogo(effectiveBranchFilter)}
+          src={getBranchLogo(effectiveBranchFilter)}
           alt=""
-          className="w-[320px] h-[320px] sm:w-[440px] sm:h-[440px] object-contain opacity-[0.06] mix-blend-multiply select-none"
+          className="w-[300px] h-[300px] sm:w-[440px] sm:h-[440px] object-contain opacity-[0.06] mix-blend-multiply select-none transition-opacity duration-300"
         />
       </div>
 
