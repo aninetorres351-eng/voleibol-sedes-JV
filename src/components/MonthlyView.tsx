@@ -103,6 +103,7 @@ interface MonthlyViewProps {
   onViewEvidence: (movement: MovementRecord) => void;
   onJumpToToday: () => void;
   jumpToTodaySignal: number;
+  focusedDay?: number | null;
 }
 
 type SectionViewMode = 'BOTH' | 'INCOME' | 'EXPENSES';
@@ -131,6 +132,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
   onViewEvidence,
   onJumpToToday,
   jumpToTodaySignal,
+  focusedDay = null,
 }) => {
   const canEdit = userRole !== 'SOLO_VISTA';
   const [viewMode, setViewMode] = useState<SectionViewMode>('BOTH');
@@ -369,6 +371,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           onOpenStudentAccount={(stuId) => setAccountStudentId(stuId)}
           onJumpToToday={onJumpToToday}
           jumpToTodaySignal={jumpToTodaySignal}
+          focusedDay={focusedDay}
         />
       )}
 
@@ -388,6 +391,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           onOpenAddExpense={() => setIsAddExpenseOpen(true)}
           onJumpToToday={onJumpToToday}
           jumpToTodaySignal={jumpToTodaySignal}
+          focusedDay={focusedDay}
         />
       )}
 

@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
+  Calendar,
   Clock,
   CloudCheck,
   CloudUpload,
@@ -18,7 +19,11 @@ import {
   Users,
 } from 'lucide-react';
 import type { ActiveTab, BranchFilter, Modality, MonthIndex } from '../types/club';
-import { MONTH_NAMES } from '../utils/calendar';
+import {
+  getAvailableYearsUpToCurrent,
+  getTodayDateString,
+  MONTH_NAMES,
+} from '../utils/calendar';
 import { DEFAULT_LOGO_PATH } from '../data/storage';
 import {
   BRANCH_IDS,
@@ -40,6 +45,9 @@ export type CloudSyncStatus = 'saved' | 'saving' | 'error';
 interface ClubHeaderProps {
   selectedYear: number;
   onYearChange: (year: number) => void;
+  selectedDateStr: string;
+  onSelectManualDate: (dateStr: string) => void;
+  onJumpToToday: () => void;
   selectedModality: Modality;
   onModalityChange: (modality: Modality) => void;
   selectedBranch: BranchFilter;
@@ -63,11 +71,12 @@ interface ClubHeaderProps {
   onSignOut: () => void;
 }
 
-const AVAILABLE_YEARS = [2026, 2027, 2028, 2029, 2030];
-
 export const ClubHeader: React.FC<ClubHeaderProps> = ({
   selectedYear,
   onYearChange,
+  selectedDateStr,
+  onSelectManualDate,
+  onJumpToToday,
   selectedModality,
   onModalityChange,
   selectedBranch,
@@ -93,8 +102,31 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
   const isAdmin = activeOperator.role === 'ADMINISTRADOR';
   const lockedBranchId = sanitizeBranchId(activeOperator.assignedBranch);
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const manualDateInputRef = useRef<HTMLInputElement>(null);
   const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  const availableYears = getAvailableYearsUpToCurrent();
+  const safeYearSelectValue = availableYears.includes(selectedYear)
+    ? selectedYear
+    : availableYears[availableYears.length - 1];
+  const isManualExternalYear = !availableYears.includes(selectedYear);
+  const todayStr = getTodayDateString();
+
+  const openManualDatePicker = () => {
+    const input = manualDateInputRef.current;
+    if (!input) return;
+    if (typeof input.showPicker === 'function') {
+      try {
+        input.showPicker();
+        return;
+      } catch {
+        // Fallback to focus
+      }
+    }
+    input.focus();
+    input.click();
+  };
 
   const handleBackupFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -227,12 +259,12 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
             <label className="flex items-center gap-2 bg-white/10 border border-white/20 rounded-lg px-3 py-1.5 text-sm text-white">
               <span className="text-blue-200 font-medium whitespace-nowrap">Año:</span>
               <select
-                value={selectedYear}
+                value={safeYearSelectValue}
                 onChange={(e) => onYearChange(Number(e.target.value))}
                 aria-label="Seleccionar año"
                 className="bg-transparent font-display font-bold text-white focus:outline-none cursor-pointer tabular-nums [&>option]:text-slate-900"
               >
-                {AVAILABLE_YEARS.map((yr) => (
+                {availableYears.map((yr) => (
                   <option key={yr} value={yr}>
                     {yr}
                   </option>
@@ -356,6 +388,17 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
               {isExporting
                 ? 'Generando...'
                 : 'Exportar a Excel (.xlsx)'}
+            </button>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Cerrar sesión y volver al inicio de sesión"
+              aria-label="Cerrar sesión"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-rose-100 hover:text-white bg-rose-600/25 hover:bg-rose-600 border border-rose-400/45 hover:border-rose-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 shrink-0" />
+              <span>Cerrar sesión</span>
             </button>
           </div>
         </div>
@@ -486,12 +529,48 @@ export const ClubHeader: React.FC<ClubHeaderProps> = ({
             </div>
           </div>
 
-          <div className="text-xs text-slate-500 hidden xl:block">
-            Vista:{' '}
-            <span className="font-bold text-[#0B1F44]">
-              {isAdmin ? getBranchFilterLabel(selectedBranch) : BRANCH_LABELS[lockedBranchId]}
-            </span>{' '}
-            · <span className="font-bold text-[#0B1F44]">{selectedModality}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2 py-1 shadow-xs focus-within:border-[#0B1F44]">
+              <button
+                type="button"
+                onClick={openManualDatePicker}
+                title="Abrir calendario manual para elegir día, mes o año"
+                aria-label="Abrir calendario manual"
+                className="p-0.5 text-[#E03A24] hover:text-[#c8301c] cursor-pointer shrink-0"
+              >
+                <Calendar className="w-4 h-4" />
+              </button>
+              <span className="text-[11px] font-bold text-[#0B1F44]/75 whitespace-nowrap">
+                Calendario:
+              </span>
+              <input
+                ref={manualDateInputRef}
+                type="date"
+                value={selectedDateStr}
+                onChange={(e) => {
+                  if (e.target.value) onSelectManualDate(e.target.value);
+                }}
+                aria-label="Seleccionar fecha manual en calendario"
+                className="bg-transparent text-xs font-mono font-bold text-[#0B1F44] focus:outline-none cursor-pointer tabular-nums"
+              />
+            </div>
+
+            {selectedDateStr !== todayStr && (
+              <button
+                type="button"
+                onClick={onJumpToToday}
+                title="Volver a la fecha de hoy"
+                className="px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F44] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg whitespace-nowrap cursor-pointer transition-colors"
+              >
+                Hoy
+              </button>
+            )}
+
+            {isManualExternalYear && (
+              <span className="px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-md whitespace-nowrap">
+                Consulta manual: {selectedYear}
+              </span>
+            )}
           </div>
         </div>
       </div>

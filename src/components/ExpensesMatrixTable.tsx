@@ -32,6 +32,7 @@ interface ExpensesMatrixTableProps {
   onOpenAddExpense: () => void;
   onJumpToToday: () => void;
   jumpToTodaySignal: number;
+  focusedDay?: number | null;
 }
 
 export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
@@ -48,6 +49,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
   onOpenAddExpense,
   onJumpToToday,
   jumpToTodaySignal,
+  focusedDay = null,
 }) => {
   const canEdit = userRole !== 'SOLO_VISTA';
   const canDelete = userRole === 'ADMINISTRADOR';
@@ -69,11 +71,18 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
   const isCurrentMonthYear = year === todayYear && monthIndex === todayMonth;
 
   useEffect(() => {
-    if (jumpToTodaySignal === 0 || !isCurrentMonthYear) return;
+    if (jumpToTodaySignal === 0) return;
+    const targetDay =
+      focusedDay && focusedDay >= 1 && focusedDay <= daysInMonth
+        ? focusedDay
+        : isCurrentMonthYear
+        ? todayDay
+        : null;
+    if (!targetDay) return;
     const container = scrollContainerRef.current;
     if (!container) return;
     const targetHeader = container.querySelector<HTMLElement>(
-      `th[data-day="${todayDay}"]`
+      `th[data-day="${targetDay}"]`
     );
     if (!targetHeader) return;
 
@@ -89,7 +98,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
       left: Math.max(0, targetLeft),
       behavior: 'smooth',
     });
-  }, [jumpToTodaySignal, isCurrentMonthYear, todayDay]);
+  }, [jumpToTodaySignal, isCurrentMonthYear, todayDay, focusedDay, daysInMonth]);
 
   const summary = useMemo(
     () => getMonthlyExpenseSummary(expenses, daysInMonth),
@@ -240,14 +249,17 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
 
                 {days.map((d) => {
                   const isToday = isCurrentMonthYear && d.day === todayDay;
+                  const isFocused = !isToday && focusedDay === d.day;
                   return (
                     <th
                       key={`exp-wd-${d.day}`}
                       data-day={d.day}
-                      title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day} de ${MONTH_NAMES[monthIndex]}`}
+                      title={`${isToday ? 'HOY · ' : isFocused ? 'FECHA SELECCIONADA · ' : ''}${d.weekdayFull} ${d.day} de ${MONTH_NAMES[monthIndex]}`}
                       className={`px-1 py-1 text-center font-semibold text-[10px] tracking-tight min-w-[54px] ${
                         isToday
                           ? 'bg-[#E03A24] text-white border-x-2 border-t-2 border-[#E03A24]'
+                          : isFocused
+                          ? 'bg-sky-600 text-white border-x-2 border-t-2 border-sky-600'
                           : d.isWeekend
                           ? 'border-r border-blue-900/50 bg-[#152e5f] text-rose-200'
                           : 'border-r border-blue-900/50 bg-[#0B1F44] text-blue-100'
@@ -279,13 +291,16 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
               <tr className="bg-slate-50 text-slate-800 border-b border-slate-300">
                 {days.map((d) => {
                   const isToday = isCurrentMonthYear && d.day === todayDay;
+                  const isFocused = !isToday && focusedDay === d.day;
                   return (
                     <th
                       key={`exp-dn-${d.day}`}
-                      title={`${isToday ? 'HOY · ' : ''}${d.weekdayFull} ${d.day}`}
+                      title={`${isToday ? 'HOY · ' : isFocused ? 'FECHA SELECCIONADA · ' : ''}${d.weekdayFull} ${d.day}`}
                       className={`px-1 py-1 text-center font-mono font-bold text-xs tabular-nums ${
                         isToday
                           ? 'bg-[#E03A24] text-white border-x-2 border-[#E03A24]'
+                          : isFocused
+                          ? 'bg-sky-600 text-white border-x-2 border-sky-600'
                           : d.isWeekend
                           ? 'border-r border-slate-200 bg-rose-100 text-rose-950'
                           : 'border-r border-slate-200 bg-slate-50 text-[#0B1F44]'
@@ -376,6 +391,7 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
                       {days.map((d) => {
                         const val = expense.dailyAmounts[d.day] || 0;
                         const isToday = isCurrentMonthYear && d.day === todayDay;
+                        const isFocused = !isToday && focusedDay === d.day;
                         const isEditing =
                           canEdit &&
                           editingCell?.expenseId === expense.id &&
@@ -387,6 +403,8 @@ export const ExpensesMatrixTable: React.FC<ExpensesMatrixTableProps> = ({
                             className={`p-0 text-right ${
                               isToday
                                 ? 'border-x-2 border-blue-500 bg-amber-50/75'
+                                : isFocused
+                                ? 'border-x-2 border-sky-500 bg-sky-50/80'
                                 : d.isWeekend
                                 ? isEven
                                   ? 'border-r border-slate-200 bg-rose-50/90'

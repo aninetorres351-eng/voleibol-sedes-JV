@@ -1390,7 +1390,9 @@ export async function restoreBackupToFirestore(
           year,
           monthIndex,
           day,
-          dateLabel: String(mov.dateLabel || '').slice(0, 20) || '01/01/2027',
+          dateLabel:
+            String(mov.dateLabel || '').slice(0, 20) ||
+            `${String(day).padStart(2, '0')}/${String(monthIndex + 1).padStart(2, '0')}/${year}`,
           timeLabel: String(mov.timeLabel || '').slice(0, 20) || '12:00 PM',
           recordedAtMs: Math.max(1, Math.trunc(Number(mov.recordedAtMs || Date.now()))),
           subject: cleanSubject,

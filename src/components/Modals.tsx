@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Banknote,
   Building2,
@@ -28,6 +28,7 @@ import {
   getDaysInMonth,
   getTodayDateString,
   MONTH_NAMES,
+  parseIsoDateString,
   roundCurrency,
 } from '../utils/calendar';
 import {
@@ -99,29 +100,22 @@ const PaymentMethodSelector: React.FC<PaymentMethodSelectorProps> = ({
   );
 };
 
-function parseDateInput(dateStr: string): {
-  year: number;
-  monthIndex: MonthIndex;
-  day: number;
-} {
-  const parts = dateStr.split('-').map(Number);
-  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
-    const [y, m, d] = parts;
-    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return {
-        year: y,
-        monthIndex: (m - 1) as MonthIndex,
-        day: d,
-      };
+function openDateInputPicker(ref: React.RefObject<HTMLInputElement | null>) {
+  const el = ref.current;
+  if (!el) return;
+  if (typeof el.showPicker === 'function') {
+    try {
+      el.showPicker();
+      return;
+    } catch {
+      // Fallback
     }
   }
-  const now = new Date();
-  return {
-    year: now.getFullYear(),
-    monthIndex: now.getMonth() as MonthIndex,
-    day: now.getDate(),
-  };
+  el.focus();
+  el.click();
 }
+
+const parseDateInput = parseIsoDateString;
 
 interface AddStudentModalProps {
   isOpen: boolean;
@@ -172,6 +166,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
   const [initialPaymentMethod, setInitialPaymentMethod] =
     useState<PaymentMethod>('Efectivo');
   const [initialEvidence, setInitialEvidence] = useState<EvidenceDraft | null>(null);
+  const initialDateInputRef = useRef<HTMLInputElement>(null);
 
   const parsedInitialDate = useMemo(
     () => parseDateInput(initialDateStr),
@@ -394,17 +389,34 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
               <div className="mt-3 space-y-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Fecha del primer abono
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-600">
+                        Fecha del primer abono
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setInitialDateStr(getTodayDateString())}
+                        className="text-[10px] font-bold text-[#0B1F44] hover:text-[#E03A24] cursor-pointer"
+                      >
+                        Hoy
+                      </button>
+                    </div>
                     <div className="relative">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <button
+                        type="button"
+                        onClick={() => openDateInputPicker(initialDateInputRef)}
+                        aria-label="Abrir calendario del primer abono"
+                        className="p-1 text-[#E03A24] hover:text-[#c8301c] absolute left-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                      >
+                        <Calendar className="w-3.5 h-3.5" />
+                      </button>
                       <input
+                        ref={initialDateInputRef}
                         type="date"
                         required={addInitialPayment}
                         value={initialDateStr}
                         onChange={(e) => setInitialDateStr(e.target.value)}
-                        className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-slate-900"
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs font-mono font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-slate-900 cursor-pointer"
                       />
                     </div>
                   </div>
@@ -833,6 +845,7 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
   const [dateStr, setDateStr] = useState<string>(() => getTodayDateString());
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Efectivo');
+  const expenseDateInputRef = useRef<HTMLInputElement>(null);
 
   const parsedDate = useMemo(() => parseDateInput(dateStr), [dateStr]);
 
@@ -920,17 +933,34 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Fecha del gasto
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Fecha del gasto
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDateStr(getTodayDateString())}
+                  className="text-[11px] font-bold text-[#0B1F44] hover:text-rose-700 cursor-pointer"
+                >
+                  Hoy
+                </button>
+              </div>
               <div className="relative">
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => openDateInputPicker(expenseDateInputRef)}
+                  aria-label="Abrir calendario de fecha del gasto"
+                  className="p-1 text-rose-700 hover:text-rose-900 absolute left-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                </button>
                 <input
+                  ref={expenseDateInputRef}
                   type="date"
                   required
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
-                  className="w-full pl-8 pr-3 py-2 text-xs font-mono font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-rose-700"
+                  className="w-full pl-8 pr-3 py-2 text-xs font-mono font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-rose-700 cursor-pointer"
                 />
               </div>
             </div>
@@ -1056,6 +1086,7 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
   const [receiptNumber, setReceiptNumber] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Efectivo');
   const [evidence, setEvidence] = useState<EvidenceDraft | null>(null);
+  const paymentDateInputRef = useRef<HTMLInputElement>(null);
 
   // Parse selected date into year, monthIndex, day
   const parsedDate = useMemo(() => parseDateInput(dateStr), [dateStr]);
@@ -1203,17 +1234,34 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
           {/* Date Picker */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Fecha de pago
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Fecha de pago
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDateStr(getTodayDateString())}
+                  className="text-[11px] font-bold text-[#0B1F44] hover:text-emerald-700 cursor-pointer"
+                >
+                  Hoy
+                </button>
+              </div>
               <div className="relative">
-                <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => openDateInputPicker(paymentDateInputRef)}
+                  aria-label="Abrir calendario de fecha de pago"
+                  className="p-1 text-emerald-700 hover:text-emerald-900 absolute left-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                </button>
                 <input
+                  ref={paymentDateInputRef}
                   type="date"
                   required
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
-                  className="w-full pl-8 pr-3 py-2 text-xs font-mono font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+                  className="w-full pl-8 pr-3 py-2 text-xs font-mono font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700 cursor-pointer"
                 />
               </div>
             </div>

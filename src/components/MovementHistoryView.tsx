@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Calendar,
   Clock,
   FileImage,
   FileText,
   Paperclip,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   BranchFilter,
@@ -18,7 +20,12 @@ import type {
   PaymentMethod,
   UserRole,
 } from '../types/club';
-import { formatSoles, MONTH_NAMES, roundCurrency } from '../utils/calendar';
+import {
+  formatSoles,
+  MONTH_NAMES,
+  parseIsoDateString,
+  roundCurrency,
+} from '../utils/calendar';
 import {
   BRANCH_IDS,
   getBranchBadgeClasses,
@@ -54,6 +61,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
   const [typeFilter, setTypeFilter] = useState<'ALL' | MovementType>('ALL');
   const [methodFilter, setMethodFilter] = useState<'ALL' | PaymentMethod>('ALL');
   const [yearFilter, setYearFilter] = useState<'ALL' | 'SELECTED'>('ALL');
+  const [exactDateFilter, setExactDateFilter] = useState<string>('');
 
   const isAdmin = userRole === 'ADMINISTRADOR';
   const canDelete = isAdmin;
@@ -80,6 +88,16 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
       if (typeFilter !== 'ALL' && m.type !== typeFilter) return false;
       if (methodFilter !== 'ALL' && m.paymentMethod !== methodFilter) return false;
       if (yearFilter === 'SELECTED' && m.year !== selectedYear) return false;
+      if (exactDateFilter) {
+        const parsed = parseIsoDateString(exactDateFilter);
+        if (
+          m.year !== parsed.year ||
+          m.monthIndex !== parsed.monthIndex ||
+          m.day !== parsed.day
+        ) {
+          return false;
+        }
+      }
       if (q) {
         const hay = `${m.subject} ${m.receiptNumber ?? ''} ${m.paymentMethod ?? ''} ${m.recordedBy ?? ''} ${m.dateLabel} ${m.timeLabel} ${m.modality} ${getBranchLabel(m.branch)}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -96,6 +114,7 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
     typeFilter,
     methodFilter,
     yearFilter,
+    exactDateFilter,
     selectedYear,
   ]);
 
@@ -269,6 +288,28 @@ export const MovementHistoryView: React.FC<MovementHistoryViewProps> = ({
               <option value="ALL">Todos los años</option>
               <option value="SELECTED">Solo {selectedYear}</option>
             </select>
+
+            <div className="inline-flex items-center gap-1 bg-white border border-slate-300 rounded-lg px-2 py-1 focus-within:border-[#0B1F44]">
+              <Calendar className="w-3.5 h-3.5 text-[#E03A24] shrink-0 pointer-events-none" />
+              <input
+                type="date"
+                value={exactDateFilter}
+                onChange={(e) => setExactDateFilter(e.target.value)}
+                aria-label="Filtrar por fecha exacta"
+                className="bg-transparent text-xs font-mono font-medium text-[#0B1F44] focus:outline-none cursor-pointer"
+              />
+              {exactDateFilter && (
+                <button
+                  type="button"
+                  onClick={() => setExactDateFilter('')}
+                  title="Quitar filtro de fecha"
+                  aria-label="Quitar filtro de fecha"
+                  className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

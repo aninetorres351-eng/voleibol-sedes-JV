@@ -75,10 +75,16 @@ import {
 } from './utils/authHelpers';
 import { createEmptyMonthLedger } from './utils/calculations';
 import {
+  clampYearToCurrent,
   formatDateLabel,
   formatExactTimeLabel,
+  formatIsoDateString,
   formatSoles,
+  getCurrentMonthIndex,
+  getCurrentYear,
+  getTodayDateString,
   MONTH_NAMES,
+  parseIsoDateString,
   roundCurrency,
 } from './utils/calendar';
 import { ClubHeader, type CloudSyncStatus } from './components/ClubHeader';
@@ -107,15 +113,21 @@ export default function App() {
   const [membershipSource, setMembershipSource] = useState<'member' | 'email' | null>(null);
   const [profileReady, setProfileReady] = useState(false);
 
-  const [selectedYear, setSelectedYear] = useState<number>(DEFAULT_YEAR);
+  const [selectedYear, setSelectedYear] = useState<number>(() => getCurrentYear());
   const [selectedModality, setSelectedModality] =
     useState<Modality>(DEFAULT_MODALITY);
   const [selectedBranch, setSelectedBranch] =
     useState<BranchFilter>(DEFAULT_BRANCH);
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(() => loadLocalLogo());
 
-  // Always start on ENERO (0) when opening the app
-  const [activeTab, setActiveTab] = useState<ActiveTab>(0);
+  // Always start on the current month of the system clock
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => getCurrentMonthIndex());
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(() =>
+    getTodayDateString()
+  );
+  const [focusedDay, setFocusedDay] = useState<number | null>(() =>
+    new Date().getDate()
+  );
 
   const [studentDocs, setStudentDocs] = useState<FirestoreStudentDoc[]>([]);
   const [expenseDocs, setExpenseDocs] = useState<FirestoreExpenseDoc[]>([]);
@@ -218,10 +230,15 @@ export default function App() {
       ensureUserProfile(user.uid)
         .then((prefs) => {
           if (cancelled) return;
-          setSelectedYear(prefs.selectedYear || DEFAULT_YEAR);
+          const nowYear = getCurrentYear();
+          const nowMonth = getCurrentMonthIndex();
+          const nowDay = new Date().getDate();
+          setSelectedYear(nowYear);
           setSelectedModality(prefs.selectedModality || DEFAULT_MODALITY);
           setSelectedBranch(sanitizeBranchFilter(prefs.selectedBranch));
-          setActiveTab(0);
+          setActiveTab(nowMonth);
+          setSelectedDateStr(formatIsoDateString(nowYear, nowMonth, nowDay));
+          setFocusedDay(nowDay);
           setProfileReady(true);
         })
         .catch(() => {
@@ -266,14 +283,19 @@ export default function App() {
 
           const prefs = await getUserProfileReadOnly(resolved.ownerId);
           if (cancelled) return;
-          setSelectedYear(prefs.selectedYear || DEFAULT_YEAR);
+          const nowYear = getCurrentYear();
+          const nowMonth = getCurrentMonthIndex();
+          const nowDay = new Date().getDate();
+          setSelectedYear(nowYear);
           setSelectedModality(prefs.selectedModality || DEFAULT_MODALITY);
           setSelectedBranch(
             resolved.role === 'ADMINISTRADOR'
               ? sanitizeBranchFilter(prefs.selectedBranch)
               : sanitizeBranchId(resolved.assignedBranch)
           );
-          setActiveTab(0);
+          setActiveTab(nowMonth);
+          setSelectedDateStr(formatIsoDateString(nowYear, nowMonth, nowDay));
+          setFocusedDay(nowDay);
           setProfileReady(true);
         })
         .catch(() => {
@@ -652,15 +674,36 @@ export default function App() {
   }, [effectiveBranchFilter, studentDocs, expenseDocs, selectedYear, selectedModality]);
 
   const handleYearChange = (newYear: number) => {
-    setSelectedYear(newYear);
-    // Always select ENERO (0) when changing year
-    setActiveTab(0);
+    const safeYear = clampYearToCurrent(newYear);
+    setSelectedYear(safeYear);
+    const targetMonth: MonthIndex =
+      typeof activeTab === 'number' ? activeTab : getCurrentMonthIndex();
+    const targetDay =
+      safeYear === getCurrentYear() && targetMonth === getCurrentMonthIndex()
+        ? new Date().getDate()
+        : 1;
+    setSelectedDateStr(formatIsoDateString(safeYear, targetMonth, targetDay));
+    setFocusedDay(targetDay);
+    if (typeof activeTab !== 'number') {
+      setActiveTab(targetMonth);
+    }
     if (workspaceOwnerId && isAdmin) {
       void runCloudWrite(() =>
-        updateUserProfilePreferences(workspaceOwnerId, { selectedYear: newYear })
+        updateUserProfilePreferences(workspaceOwnerId, { selectedYear: safeYear })
       );
     }
   };
+
+  const handleSelectManualDate = useCallback((dateStr: string) => {
+    const parsed = parseIsoDateString(dateStr);
+    setSelectedYear(parsed.year);
+    setActiveTab(parsed.monthIndex);
+    setSelectedDateStr(
+      formatIsoDateString(parsed.year, parsed.monthIndex, parsed.day)
+    );
+    setFocusedDay(parsed.day);
+    setJumpToTodaySignal((c) => c + 1);
+  }, []);
 
   const handleModalityChange = (newModality: Modality) => {
     setSelectedModality(newModality);
@@ -863,6 +906,7 @@ export default function App() {
     const now = new Date();
     const todayYear = now.getFullYear();
     const todayMonth = now.getMonth() as MonthIndex;
+    const todayDay = now.getDate();
 
     if (todayYear !== selectedYear) {
       setSelectedYear(todayYear);
@@ -873,6 +917,8 @@ export default function App() {
       }
     }
     setActiveTab(todayMonth);
+    setSelectedDateStr(formatIsoDateString(todayYear, todayMonth, todayDay));
+    setFocusedDay(todayDay);
     setJumpToTodaySignal((c) => c + 1);
   }, [isAdmin, runCloudWrite, selectedYear, workspaceOwnerId]);
 
@@ -958,7 +1004,7 @@ export default function App() {
 
       if (selectedYear !== targetYear) {
         setSelectedYear(targetYear);
-        if (isAdmin) {
+        if (isAdmin && targetYear <= getCurrentYear()) {
           void runCloudWrite(() =>
             updateUserProfilePreferences(workspaceOwnerId, { selectedYear: targetYear })
           );
@@ -967,6 +1013,9 @@ export default function App() {
       if (activeTab !== targetMonthIndex) {
         setActiveTab(targetMonthIndex);
       }
+      setSelectedDateStr(formatIsoDateString(targetYear, targetMonthIndex, day));
+      setFocusedDay(day);
+      setJumpToTodaySignal((c) => c + 1);
 
       recordMovement({
         branch: safeBranch,
@@ -1071,12 +1120,26 @@ export default function App() {
       <ClubHeader
         selectedYear={selectedYear}
         onYearChange={handleYearChange}
+        selectedDateStr={selectedDateStr}
+        onSelectManualDate={handleSelectManualDate}
+        onJumpToToday={handleJumpToToday}
         selectedModality={selectedModality}
         onModalityChange={handleModalityChange}
         selectedBranch={effectiveBranchFilter}
         onBranchChange={handleBranchChange}
         activeTab={activeTab}
-        onTabChange={setActiveTab}
+        onTabChange={(nextTab) => {
+          setActiveTab(nextTab);
+          if (typeof nextTab === 'number') {
+            const parsed = parseIsoDateString(selectedDateStr);
+            const nextDay =
+              selectedYear === getCurrentYear() && nextTab === getCurrentMonthIndex()
+                ? new Date().getDate()
+                : parsed.day;
+            setSelectedDateStr(formatIsoDateString(selectedYear, nextTab, nextDay));
+            setFocusedDay(nextDay);
+          }
+        }}
         logoDataUrl={logoDataUrl}
         onLogoChange={handleLogoChange}
         onExportExcel={handleExportExcel}
@@ -1234,7 +1297,7 @@ export default function App() {
               }
               if (selectedYear !== targetYear) {
                 setSelectedYear(targetYear);
-                if (isAdmin) {
+                if (isAdmin && targetYear <= getCurrentYear()) {
                   void runCloudWrite(() =>
                     updateUserProfilePreferences(workspaceOwnerId, {
                       selectedYear: targetYear,
@@ -1244,6 +1307,13 @@ export default function App() {
               }
               if (activeTab !== targetMonthIndex) {
                 setActiveTab(targetMonthIndex);
+              }
+              if (hasInit && initialDay) {
+                setSelectedDateStr(
+                  formatIsoDateString(targetYear, targetMonthIndex, initialDay)
+                );
+                setFocusedDay(initialDay);
+                setJumpToTodaySignal((c) => c + 1);
               }
               showToast(
                 `${fullName} agregado a ${getBranchLabel(safeBranch)} · ${selectedModality} · ${MONTH_NAMES[targetMonthIndex]}`
@@ -1471,7 +1541,7 @@ export default function App() {
 
               if (selectedYear !== targetYear) {
                 setSelectedYear(targetYear);
-                if (isAdmin) {
+                if (isAdmin && targetYear <= getCurrentYear()) {
                   void runCloudWrite(() =>
                     updateUserProfilePreferences(workspaceOwnerId, {
                       selectedYear: targetYear,
@@ -1482,6 +1552,9 @@ export default function App() {
               if (activeTab !== targetMonthIndex) {
                 setActiveTab(targetMonthIndex);
               }
+              setSelectedDateStr(formatIsoDateString(targetYear, targetMonthIndex, day));
+              setFocusedDay(day);
+              setJumpToTodaySignal((c) => c + 1);
 
               showToast(
                 amount && amount > 0
@@ -1493,6 +1566,7 @@ export default function App() {
             onViewEvidence={(mov) => setPreviewEvidenceMovement(mov)}
             onJumpToToday={handleJumpToToday}
             jumpToTodaySignal={jumpToTodaySignal}
+            focusedDay={focusedDay}
           />
         )}
       </main>

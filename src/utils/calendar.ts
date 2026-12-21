@@ -95,12 +95,76 @@ export function formatCompactNumber(value: number): string {
   });
 }
 
+export const APP_START_YEAR = 2026;
+
+export function getCurrentYear(): number {
+  return new Date().getFullYear();
+}
+
+export function getCurrentMonthIndex(): MonthIndex {
+  return new Date().getMonth() as MonthIndex;
+}
+
+export function getAvailableYearsUpToCurrent(
+  startYear: number = APP_START_YEAR
+): number[] {
+  const currentYear = getCurrentYear();
+  const effectiveStart = Math.min(startYear, currentYear);
+  const years: number[] = [];
+  for (let yr = effectiveStart; yr <= currentYear; yr++) {
+    years.push(yr);
+  }
+  return years;
+}
+
+export function clampYearToCurrent(year: number | undefined | null): number {
+  const currentYear = getCurrentYear();
+  if (typeof year !== 'number' || !Number.isFinite(year) || year <= 0) {
+    return currentYear;
+  }
+  return year > currentYear ? currentYear : Math.trunc(year);
+}
+
 export function getTodayDateString(): string {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function formatIsoDateString(
+  year: number,
+  monthIndex: MonthIndex,
+  day: number
+): string {
+  const safeMax = getDaysInMonth(year, monthIndex);
+  const safeDay = Math.min(Math.max(1, Math.trunc(day)), safeMax);
+  const mm = String(monthIndex + 1).padStart(2, '0');
+  const dd = String(safeDay).padStart(2, '0');
+  return `${year}-${mm}-${dd}`;
+}
+
+export function parseIsoDateString(dateStr: string): {
+  year: number;
+  monthIndex: MonthIndex;
+  day: number;
+} {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+    const [y, m, d] = parts;
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const monthIndex = (m - 1) as MonthIndex;
+      const safeDay = Math.min(Math.max(1, d), getDaysInMonth(y, monthIndex));
+      return { year: y, monthIndex, day: safeDay };
+    }
+  }
+  const now = new Date();
+  return {
+    year: now.getFullYear(),
+    monthIndex: now.getMonth() as MonthIndex,
+    day: now.getDate(),
+  };
 }
 
 export function formatDateLabel(
