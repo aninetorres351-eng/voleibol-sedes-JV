@@ -262,6 +262,22 @@
           "maxLength": 9,
           "pattern": "^([0-9]{9})?$"
         },
+        "categoryShift": {
+          "type": "string",
+          "description": "Categoría o turno de entrenamiento del alumno",
+          "maxLength": 80
+        },
+        "guardianName": {
+          "type": "string",
+          "description": "Nombre del apoderado o tutor responsable",
+          "maxLength": 120
+        },
+        "photoKey": {
+          "type": "string",
+          "description": "Clave de referencia a la foto comprimida en studentPhotos",
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "maxLength": 128
+        },
         "pension": {
           "type": "number",
           "description": "Monto mensual de pensión en Soles"
@@ -658,6 +674,58 @@
         "logoDataUrl",
         "updatedAt"
       ]
+    },
+    "StudentPhotoRecord": {
+      "title": "StudentPhotoRecord",
+      "description": "Foto comprimida del alumno almacenada de forma independiente por clave de estudiante para evitar duplicar peso en registros mensuales",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "branch": {
+          "type": "string",
+          "description": "Sede del alumno para aislamiento de permisos",
+          "enum": ["SAN_MIGUEL", "REBAZA_ACOSTA", "HUAYCAN"]
+        },
+        "studentKey": {
+          "type": "string",
+          "description": "Clave única del alumno (dni_XXXXXXXX o stu_ID)",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128
+        },
+        "dataUrl": {
+          "type": "string",
+          "description": "Foto comprimida en JPEG/WebP/PNG/GIF codificada en Base64",
+          "maxLength": 220000
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "Tamaño aproximado en bytes de la foto comprimida"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación en servidor"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización en servidor"
+        }
+      },
+      "required": [
+        "ownerId",
+        "branch",
+        "studentKey",
+        "dataUrl",
+        "sizeBytes",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -696,6 +764,10 @@
     "/users/{userId}/evidences/{evidenceId}": {
       "schema": { "$ref": "#/entities/EvidenceRecord" },
       "description": "Comprobantes de pago adjuntos (foto o PDF) vinculados a cada abono"
+    },
+    "/users/{userId}/studentPhotos/{photoKey}": {
+      "schema": { "$ref": "#/entities/StudentPhotoRecord" },
+      "description": "Fotos de perfil comprimidas de alumnos aisladas por sede"
     }
   }
 }

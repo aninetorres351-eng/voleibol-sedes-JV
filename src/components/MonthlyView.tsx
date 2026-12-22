@@ -11,6 +11,8 @@ import type {
   UserRole,
   YearLedgerData,
 } from '../types/club';
+import type { FirestoreStudentDoc } from '../data/firestoreService';
+import type { StudentDirectoryEntry } from '../utils/studentDirectory';
 import { formatSoles, getMonthDays, MONTH_NAMES, roundCurrency } from '../utils/calendar';
 import {
   BRANCH_IDS,
@@ -30,12 +32,15 @@ import {
 import { StudentAccountModal } from './StudentAccountModal';
 
 interface MonthlyViewProps {
+  workspaceOwnerId: string;
   year: number;
   modality: Modality;
   selectedBranch: BranchFilter;
   monthIndex: MonthIndex;
   ledger: MonthLedgerData;
   yearsData: Record<number, YearLedgerData>;
+  allStudentDocs: FirestoreStudentDoc[];
+  allMovements: MovementRecord[];
   monthIncomeMovements: MovementRecord[];
   userRole: UserRole;
   onUpdateStudentField: (
@@ -43,7 +48,13 @@ interface MonthlyViewProps {
     field: 'boleta' | 'fullName' | 'pension',
     value: string | number
   ) => void;
-  onUpdateStudentContact: (studentId: string, dni: string, phone: string) => void;
+  onUpdateStudentContact: (
+    studentId: string,
+    dni: string,
+    phone: string,
+    categoryShift: string,
+    guardianName: string
+  ) => void;
   onDeleteStudent: (studentId: string) => void;
   onAddStudent: (payload: {
     targetBranch: BranchId;
@@ -51,6 +62,8 @@ interface MonthlyViewProps {
     fullName: string;
     dni: string;
     phone: string;
+    categoryShift: string;
+    guardianName: string;
     pension: number;
     initialYear?: number;
     initialMonthIndex?: MonthIndex;
@@ -59,9 +72,30 @@ interface MonthlyViewProps {
     initialReceiptNumber?: string;
     initialPaymentMethod?: PaymentMethod;
     initialEvidence?: EvidenceDraft;
-  }) => void;
+    photoDraft?: { dataUrl: string; sizeBytes: number };
+  }) => StudentDirectoryEntry | null;
+  onSaveStudentPhoto: (params: {
+    targetBranch: BranchId;
+    dni: string;
+    docIds: string[];
+    currentPhotoKey: string;
+    dataUrl: string;
+    sizeBytes: number;
+  }) => Promise<string | null>;
+  onDeleteStudentPhoto: (params: {
+    docIds: string[];
+    currentPhotoKey: string;
+  }) => Promise<void>;
   onImportStudents: (
-    students: Array<{ fullName: string; dni?: string; phone?: string; pension: number }>,
+    students: Array<{
+      fullName: string;
+      dni?: string;
+      phone?: string;
+      categoryShift?: string;
+      guardianName?: string;
+      photoKey?: string;
+      pension: number;
+    }>,
     targetBranch: BranchId
   ) => void;
   onUpdateExpenseConcept: (expenseId: string, concept: string) => void;
@@ -83,6 +117,11 @@ interface MonthlyViewProps {
     day: number;
     studentId?: string;
     studentName: string;
+    dni?: string;
+    phone?: string;
+    categoryShift?: string;
+    guardianName?: string;
+    photoKey?: string;
     pension: number;
     amount: number;
     receiptNumber: string;
@@ -109,18 +148,23 @@ interface MonthlyViewProps {
 type SectionViewMode = 'BOTH' | 'INCOME' | 'EXPENSES';
 
 export const MonthlyView: React.FC<MonthlyViewProps> = ({
+  workspaceOwnerId,
   year,
   modality,
   selectedBranch,
   monthIndex,
   ledger,
   yearsData,
+  allStudentDocs,
+  allMovements,
   monthIncomeMovements,
   userRole,
   onUpdateStudentField,
   onUpdateStudentContact,
   onDeleteStudent,
   onAddStudent,
+  onSaveStudentPhoto,
+  onDeleteStudentPhoto,
   onImportStudents,
   onUpdateExpenseConcept,
   onUpdateDailyExpense,
@@ -142,7 +186,12 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
   const [isRegisterPaymentOpen, setIsRegisterPaymentOpen] = useState(false);
   const [paymentPreset, setPaymentPreset] = useState<{
     studentId?: string;
+    studentOverride?: StudentDirectoryEntry | null;
     dateStr?: string;
+  } | null>(null);
+  const [createStudentFromPayment, setCreateStudentFromPayment] = useState<{
+    prefillDni: string;
+    dateStr: string;
   } | null>(null);
   const [accountStudentId, setAccountStudentId] = useState<string | null>(null);
 
@@ -201,6 +250,25 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           m.subject.trim().toLowerCase() === normalized)
     );
   }, [accountStudent, monthIncomeMovements]);
+
+  const matchingAccountDocIds = useMemo(() => {
+    if (!accountStudent) return [];
+    const stuBranch = sanitizeBranchId(accountStudent.branch);
+    const cleanDni = (accountStudent.dni ?? '').replace(/\D/g, '');
+    const normName = accountStudent.fullName.trim().toLowerCase();
+    const ids = new Set<string>([accountStudent.id]);
+    for (const d of allStudentDocs) {
+      const sameId = d.id === accountStudent.id;
+      const sameDni = cleanDni.length === 8 && (d.dni ?? '').replace(/\D/g, '') === cleanDni;
+      const sameBranchName =
+        sanitizeBranchId(d.branch) === stuBranch &&
+        d.fullName.trim().toLowerCase() === normName;
+      if (sameId || sameDni || sameBranchName) {
+        ids.add(d.id);
+      }
+    }
+    return Array.from(ids);
+  }, [accountStudent, allStudentDocs]);
 
   const openQuickPaymentForCell = (studentId: string, day: number) => {
     const mm = String(monthIndex + 1).padStart(2, '0');
@@ -398,13 +466,39 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
       {/* Modals */}
       {canEdit && isAddStudentOpen && (
         <AddStudentModal
+          key={createStudentFromPayment ? `pay-${createStudentFromPayment.prefillDni}` : 'add-std'}
           isOpen={isAddStudentOpen}
           monthIndex={monthIndex}
           year={year}
           daysInMonth={daysInMonth}
           selectedBranch={selectedBranch}
-          onClose={() => setIsAddStudentOpen(false)}
-          onAdd={onAddStudent}
+          initialDni={createStudentFromPayment?.prefillDni ?? ''}
+          returnToPayment={Boolean(createStudentFromPayment)}
+          onClose={() => {
+            setIsAddStudentOpen(false);
+            if (createStudentFromPayment) {
+              const savedDate = createStudentFromPayment.dateStr;
+              setCreateStudentFromPayment(null);
+              setPaymentPreset({ dateStr: savedDate });
+              setIsRegisterPaymentOpen(true);
+            }
+          }}
+          onAdd={(payload) => {
+            const createdEntry = onAddStudent(payload);
+            if (createStudentFromPayment) {
+              const savedDate = createStudentFromPayment.dateStr;
+              setCreateStudentFromPayment(null);
+              setIsAddStudentOpen(false);
+              if (createdEntry) {
+                setPaymentPreset({
+                  studentId: createdEntry.latestDocId,
+                  studentOverride: createdEntry,
+                  dateStr: savedDate,
+                });
+                setIsRegisterPaymentOpen(true);
+              }
+            }
+          }}
         />
       )}
 
@@ -435,17 +529,30 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
 
       {canEdit && isRegisterPaymentOpen && (
         <RegisterPaymentModal
+          key={`${paymentPreset?.studentId ?? ''}-${paymentPreset?.studentOverride?.key ?? ''}-${paymentPreset?.dateStr ?? ''}`}
           isOpen={isRegisterPaymentOpen}
+          workspaceOwnerId={workspaceOwnerId}
           activeYear={year}
           activeMonthIndex={monthIndex}
+          activeModality={modality}
           selectedBranch={selectedBranch}
-          yearsData={yearsData}
+          allStudentDocs={allStudentDocs}
+          allMovements={allMovements}
           initialStudentId={paymentPreset?.studentId}
+          initialStudentOverride={paymentPreset?.studentOverride ?? null}
           initialDateStr={paymentPreset?.dateStr}
           onClose={() => {
             setIsRegisterPaymentOpen(false);
             setPaymentPreset(null);
           }}
+          onRequestCreateStudent={(prefillDni, currentDateStr) => {
+            setIsRegisterPaymentOpen(false);
+            setPaymentPreset(null);
+            setCreateStudentFromPayment({ prefillDni, dateStr: currentDateStr });
+            setIsAddStudentOpen(true);
+          }}
+          onSaveStudentPhoto={onSaveStudentPhoto}
+          onDeleteStudentPhoto={onDeleteStudentPhoto}
           onSavePayment={onSaveQuickPayment}
         />
       )}
@@ -454,6 +561,7 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
         <StudentAccountModal
           key={accountStudent.id}
           isOpen={Boolean(accountStudent)}
+          ownerId={workspaceOwnerId}
           student={accountStudent}
           year={year}
           monthIndex={monthIndex}
@@ -462,8 +570,30 @@ export const MonthlyView: React.FC<MonthlyViewProps> = ({
           studentMovements={accountStudentMovements}
           userRole={userRole}
           onClose={() => setAccountStudentId(null)}
-          onUpdateStudentContact={(dni, phone) =>
-            onUpdateStudentContact(accountStudent.id, dni, phone)
+          onUpdateStudentContact={(dni, phone, categoryShift, guardianName) =>
+            onUpdateStudentContact(
+              accountStudent.id,
+              dni,
+              phone,
+              categoryShift,
+              guardianName
+            )
+          }
+          onSaveStudentPhoto={(photoDraft) =>
+            onSaveStudentPhoto({
+              targetBranch: sanitizeBranchId(accountStudent.branch),
+              dni: accountStudent.dni ?? '',
+              docIds: matchingAccountDocIds,
+              currentPhotoKey: accountStudent.photoKey ?? '',
+              dataUrl: photoDraft.dataUrl,
+              sizeBytes: photoDraft.sizeBytes,
+            })
+          }
+          onDeleteStudentPhoto={() =>
+            onDeleteStudentPhoto({
+              docIds: matchingAccountDocIds,
+              currentPhotoKey: accountStudent.photoKey ?? '',
+            })
           }
           onUpdateInstallment={(mov, nextAmount, nextReceipt, nextMethod) =>
             onUpdateStudentInstallment(

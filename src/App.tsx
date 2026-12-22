@@ -44,12 +44,14 @@ import {
   deleteMovementDoc,
   deleteStaffUserDoc,
   deleteStudentDoc,
+  deleteStudentPhotoDoc,
   ensureUserProfile,
   getStaffMembership,
   getUserProfileReadOnly,
   resolveStaffMembershipForUser,
   restoreBackupToFirestore,
   saveGlobalClubLogo,
+  saveStudentPhotoDoc,
   subscribeGlobalClubConfig,
   subscribeUserCollections,
   updateExpenseDoc,
@@ -101,6 +103,12 @@ import {
 import { DailyClosingModal } from './components/DailyClosingModal';
 import { exportClubYearToExcel } from './utils/excelExport';
 import { applyGlobalPwaBranding } from './utils/pwaBranding';
+import type { StudentDirectoryEntry } from './utils/studentDirectory';
+import {
+  clearStudentPhotoCache,
+  computeStudentPhotoKey,
+  setCachedStudentPhoto,
+} from './utils/studentPhoto';
 
 const ACTIVE_STAFF_SESSION_KEY = 'club_voleibol_active_staff_id';
 
@@ -186,6 +194,7 @@ export default function App() {
         setUsersModalOpen(false);
         setSwitchOperatorModalOpen(false);
         setPreviewEvidenceMovement(null);
+        clearStudentPhotoCache();
         try {
           window.sessionStorage.removeItem(ACTIVE_STAFF_SESSION_KEY);
         } catch {
@@ -930,6 +939,11 @@ export default function App() {
       day,
       studentId,
       studentName,
+      dni,
+      phone,
+      categoryShift,
+      guardianName,
+      photoKey,
       pension,
       amount,
       receiptNumber,
@@ -942,6 +956,11 @@ export default function App() {
       day: number;
       studentId?: string;
       studentName: string;
+      dni?: string;
+      phone?: string;
+      categoryShift?: string;
+      guardianName?: string;
+      photoKey?: string;
       pension: number;
       amount: number;
       receiptNumber: string;
@@ -955,10 +974,12 @@ export default function App() {
         modalities[selectedModality][targetYear]?.[targetMonthIndex]?.students ?? [];
 
       const normalizedName = studentName.trim().toLowerCase();
+      const cleanDni = (dni ?? '').replace(/\D/g, '');
       const existing = targetMonthStudents.find(
         (s) =>
           sanitizeBranchId(s.branch) === safeBranch &&
           ((studentId && s.id === studentId) ||
+            (cleanDni.length === 8 && (s.dni ?? '') === cleanDni) ||
             s.fullName.trim().toLowerCase() === normalizedName)
       );
 
@@ -982,6 +1003,11 @@ export default function App() {
           branch: safeBranch,
           boleta: '',
           fullName: studentName,
+          dni: cleanDni.length === 8 ? cleanDni : '',
+          phone: (phone ?? '').replace(/\D/g, '').slice(0, 9),
+          categoryShift: (categoryShift ?? '').trim().slice(0, 80),
+          guardianName: (guardianName ?? '').trim().slice(0, 120),
+          photoKey: (photoKey ?? '').trim().slice(0, 128),
           pension,
           dailyPayments: { [day]: roundCurrency(amount) },
         };
@@ -1051,6 +1077,98 @@ export default function App() {
       showToast,
       workspaceOwnerId,
     ]
+  );
+
+  const handleSaveStudentPhoto = useCallback(
+    async ({
+      targetBranch,
+      dni,
+      docIds,
+      currentPhotoKey,
+      dataUrl,
+      sizeBytes,
+    }: {
+      targetBranch: BranchId;
+      dni: string;
+      docIds: string[];
+      currentPhotoKey: string;
+      dataUrl: string;
+      sizeBytes: number;
+    }): Promise<string | null> => {
+      if (!workspaceOwnerId || !canEdit) return null;
+      const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
+      const uniqueIds = Array.from(new Set(docIds.filter(Boolean)));
+      const primaryDocId = uniqueIds[0] || generateId('stu');
+      const nextPhotoKey =
+        currentPhotoKey.trim() || computeStudentPhotoKey(dni, primaryDocId);
+
+      // Update in-memory cache immediately so cards and previews show the photo without delay
+      setCachedStudentPhoto(nextPhotoKey, dataUrl);
+
+      await runCloudWrite(async () => {
+        await saveStudentPhotoDoc(
+          workspaceOwnerId,
+          safeBranch,
+          nextPhotoKey,
+          dataUrl,
+          sizeBytes
+        );
+        const editableIds = uniqueIds.filter((id) => {
+          const found = studentDocs.find((d) => d.id === id);
+          if (!found) return false;
+          if (lockedBranch && sanitizeBranchId(found.branch) !== lockedBranch) {
+            return false;
+          }
+          return (found.photoKey ?? '') !== nextPhotoKey;
+        });
+        await Promise.all(
+          editableIds.map((id) =>
+            updateStudentDoc(workspaceOwnerId, id, { photoKey: nextPhotoKey })
+          )
+        );
+      });
+      showToast('Foto del alumno guardada en la nube ✓');
+      return nextPhotoKey;
+    },
+    [canEdit, lockedBranch, runCloudWrite, showToast, studentDocs, workspaceOwnerId]
+  );
+
+  const handleDeleteStudentPhoto = useCallback(
+    async ({
+      docIds,
+      currentPhotoKey,
+    }: {
+      docIds: string[];
+      currentPhotoKey: string;
+    }): Promise<void> => {
+      if (!workspaceOwnerId || !canEdit) return;
+      const cleanKey = currentPhotoKey.trim();
+      if (cleanKey) {
+        setCachedStudentPhoto(cleanKey, null);
+      }
+      const uniqueIds = Array.from(new Set(docIds.filter(Boolean)));
+
+      await runCloudWrite(async () => {
+        if (cleanKey) {
+          await deleteStudentPhotoDoc(workspaceOwnerId, cleanKey);
+        }
+        const editableIds = uniqueIds.filter((id) => {
+          const found = studentDocs.find((d) => d.id === id);
+          if (!found) return false;
+          if (lockedBranch && sanitizeBranchId(found.branch) !== lockedBranch) {
+            return false;
+          }
+          return Boolean(found.photoKey);
+        });
+        await Promise.all(
+          editableIds.map((id) =>
+            updateStudentDoc(workspaceOwnerId, id, { photoKey: '' })
+          )
+        );
+      });
+      showToast('Foto del alumno eliminada');
+    },
+    [canEdit, lockedBranch, runCloudWrite, showToast, studentDocs, workspaceOwnerId]
   );
 
   const monthIncomeMovements = useMemo(() => {
@@ -1191,12 +1309,15 @@ export default function App() {
           />
         ) : (
           <MonthlyView
+            workspaceOwnerId={workspaceOwnerId}
             year={selectedYear}
             modality={selectedModality}
             selectedBranch={effectiveBranchFilter}
             monthIndex={activeTab}
             ledger={activeYearData?.[activeTab] ?? createEmptyMonthLedger()}
             yearsData={activeYearsData}
+            allStudentDocs={studentDocs}
+            allMovements={movementDocs}
             monthIncomeMovements={monthIncomeMovements}
             userRole={activeOperator.role}
             onUpdateStudentField={(studentId, field, value) => {
@@ -1207,12 +1328,23 @@ export default function App() {
                 })
               );
             }}
-            onUpdateStudentContact={(studentId, dni, phone) => {
+            onUpdateStudentContact={(
+              studentId,
+              dni,
+              phone,
+              categoryShift,
+              guardianName
+            ) => {
               if (!canEdit) return;
               void runCloudWrite(() =>
-                updateStudentDoc(workspaceOwnerId, studentId, { dni, phone })
+                updateStudentDoc(workspaceOwnerId, studentId, {
+                  dni,
+                  phone,
+                  categoryShift,
+                  guardianName,
+                })
               );
-              showToast('DNI y Teléfono / WhatsApp actualizados ✓');
+              showToast('Datos del alumno actualizados ✓');
             }}
             onDeleteStudent={(studentId) => {
               if (!isAdmin) return;
@@ -1227,6 +1359,8 @@ export default function App() {
               fullName,
               dni,
               phone,
+              categoryShift,
+              guardianName,
               pension,
               initialYear,
               initialMonthIndex,
@@ -1235,8 +1369,9 @@ export default function App() {
               initialReceiptNumber,
               initialPaymentMethod,
               initialEvidence,
-            }) => {
-              if (!canEdit) return;
+              photoDraft,
+            }): StudentDirectoryEntry | null => {
+              if (!canEdit) return null;
               const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
               const hasInit = Boolean(
                 initialDay && initialAmount && initialAmount > 0
@@ -1255,19 +1390,42 @@ export default function App() {
                 (acc, s) => Math.max(acc, s.order ?? 0),
                 targetStudents.length
               );
+              const cleanDni = dni.replace(/\D/g, '');
+              const cleanPhone = phone.replace(/\D/g, '');
+              const cleanCategory = categoryShift.trim().slice(0, 80);
+              const cleanGuardian = guardianName.trim().slice(0, 120);
+              const newId = generateId('stu');
+              const photoKey = photoDraft
+                ? computeStudentPhotoKey(cleanDni, newId)
+                : '';
               const newStudent: StudentPaymentRow = {
-                id: generateId('stu'),
+                id: newId,
                 branch: safeBranch,
                 boleta,
                 fullName,
-                dni,
-                phone,
+                dni: cleanDni,
+                phone: cleanPhone,
+                categoryShift: cleanCategory,
+                guardianName: cleanGuardian,
+                photoKey,
                 pension,
                 dailyPayments:
                   hasInit && initialDay && initialAmount
                     ? { [initialDay]: initialAmount }
                     : {},
               };
+              if (photoDraft && photoKey) {
+                setCachedStudentPhoto(photoKey, photoDraft.dataUrl);
+                void runCloudWrite(() =>
+                  saveStudentPhotoDoc(
+                    workspaceOwnerId,
+                    safeBranch,
+                    photoKey,
+                    photoDraft.dataUrl,
+                    photoDraft.sizeBytes
+                  )
+                );
+              }
               void runCloudWrite(() =>
                 createStudentDoc(
                   workspaceOwnerId,
@@ -1318,7 +1476,51 @@ export default function App() {
               showToast(
                 `${fullName} agregado a ${getBranchLabel(safeBranch)} · ${selectedModality} · ${MONTH_NAMES[targetMonthIndex]}`
               );
+              const newFirestoreDoc: FirestoreStudentDoc = {
+                id: newStudent.id,
+                ownerId: workspaceOwnerId,
+                branch: safeBranch,
+                modality: selectedModality,
+                year: targetYear,
+                monthIndex: targetMonthIndex,
+                scopeKey: `${selectedModality}_${targetYear}`,
+                boleta,
+                fullName,
+                dni: cleanDni,
+                phone: cleanPhone,
+                categoryShift: cleanCategory,
+                guardianName: cleanGuardian,
+                photoKey,
+                pension,
+                dailyPayments: newStudent.dailyPayments,
+                order: maxOrder + 1,
+              };
+              const entryKey =
+                cleanDni.length === 8
+                  ? `dni:${cleanDni}`
+                  : `name:${safeBranch}:${fullName.trim().toLowerCase()}`;
+              return {
+                key: entryKey,
+                latestDocId: newStudent.id,
+                fullName: fullName.trim(),
+                dni: cleanDni,
+                phone: cleanPhone,
+                categoryShift: cleanCategory,
+                guardianName: cleanGuardian,
+                photoKey,
+                branch: safeBranch,
+                modality: selectedModality,
+                boleta,
+                usualPension: roundCurrency(pension),
+                latestYear: targetYear,
+                latestMonthIndex: targetMonthIndex,
+                records: [newFirestoreDoc],
+                recordIds: new Set([newStudent.id]),
+                lastPayment: null,
+              };
             }}
+            onSaveStudentPhoto={handleSaveStudentPhoto}
+            onDeleteStudentPhoto={handleDeleteStudentPhoto}
             onImportStudents={(importedList, targetBranch) => {
               if (!canEdit) return;
               const safeBranch = lockedBranch ?? sanitizeBranchId(targetBranch);
@@ -1337,6 +1539,9 @@ export default function App() {
                   fullName: item.fullName,
                   dni: item.dni ?? '',
                   phone: item.phone ?? '',
+                  categoryShift: item.categoryShift ?? '',
+                  guardianName: item.guardianName ?? '',
+                  photoKey: item.photoKey ?? '',
                   pension: item.pension,
                   dailyPayments: {},
                 } as StudentPaymentRow,

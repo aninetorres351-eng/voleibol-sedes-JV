@@ -4,13 +4,17 @@ import {
   FileImage,
   FileText,
   IdCard,
+  Layers,
   Paperclip,
   Pencil,
   Phone,
   Plus,
   ReceiptText,
   Trash2,
+  User,
+  Users,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   Modality,
@@ -27,9 +31,15 @@ import {
   getStudentDebt,
   getStudentTotalPaid,
 } from '../utils/calculations';
+import {
+  StudentPhotoField,
+  StudentPhotoViewerModal,
+  useStudentPhoto,
+} from './StudentPhotoComponents';
 
 interface StudentAccountModalProps {
   isOpen: boolean;
+  ownerId: string;
   student: StudentPaymentRow;
   year: number;
   monthIndex: MonthIndex;
@@ -38,7 +48,17 @@ interface StudentAccountModalProps {
   studentMovements: MovementRecord[];
   userRole: UserRole;
   onClose: () => void;
-  onUpdateStudentContact: (dni: string, phone: string) => void;
+  onUpdateStudentContact: (
+    dni: string,
+    phone: string,
+    categoryShift: string,
+    guardianName: string
+  ) => void;
+  onSaveStudentPhoto?: (photoDraft: {
+    dataUrl: string;
+    sizeBytes: number;
+  }) => Promise<string | null> | void;
+  onDeleteStudentPhoto?: () => Promise<void> | void;
   onUpdateInstallment: (
     movement: MovementRecord,
     nextAmount: number,
@@ -52,6 +72,7 @@ interface StudentAccountModalProps {
 
 export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
   isOpen,
+  ownerId,
   student,
   year,
   monthIndex,
@@ -61,6 +82,8 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
   userRole,
   onClose,
   onUpdateStudentContact,
+  onSaveStudentPhoto,
+  onDeleteStudentPhoto,
   onUpdateInstallment,
   onDeleteInstallment,
   onAddNewPayment,
@@ -74,7 +97,25 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
   const [editingContact, setEditingContact] = useState(false);
   const [dniDraft, setDniDraft] = useState(student.dni ?? '');
   const [phoneDraft, setPhoneDraft] = useState(student.phone ?? '');
+  const [categoryShiftDraft, setCategoryShiftDraft] = useState(
+    student.categoryShift ?? ''
+  );
+  const [guardianNameDraft, setGuardianNameDraft] = useState(
+    student.guardianName ?? ''
+  );
   const [contactError, setContactError] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoOverride, setPhotoOverride] = useState<{
+    url: string | null;
+  } | null>(null);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
+
+  const { photoDataUrl: fetchedPhotoUrl } = useStudentPhoto(
+    ownerId,
+    student.photoKey
+  );
+  const displayedPhotoUrl =
+    photoOverride !== null ? photoOverride.url : fetchedPhotoUrl;
 
   const isAdmin = userRole === 'ADMINISTRADOR';
   const canAddPayment = userRole === 'ADMINISTRADOR' || userRole === 'EDITOR';
@@ -121,6 +162,8 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
   const startContactEdit = () => {
     setDniDraft(student.dni ?? '');
     setPhoneDraft(student.phone ?? '');
+    setCategoryShiftDraft(student.categoryShift ?? '');
+    setGuardianNameDraft(student.guardianName ?? '');
     setContactError(null);
     setEditingContact(true);
   };
@@ -137,8 +180,35 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
       return;
     }
     setContactError(null);
-    onUpdateStudentContact(cleanDni, cleanPhone);
+    onUpdateStudentContact(
+      cleanDni,
+      cleanPhone,
+      categoryShiftDraft.trim().slice(0, 80),
+      guardianNameDraft.trim().slice(0, 120)
+    );
     setEditingContact(false);
+  };
+
+  const handlePhotoChange = async (
+    next: { dataUrl: string; sizeBytes: number } | null
+  ) => {
+    if (!canAddPayment) return;
+    setPhotoBusy(true);
+    try {
+      if (next) {
+        if (onSaveStudentPhoto) {
+          await onSaveStudentPhoto(next);
+        }
+        setPhotoOverride({ url: next.dataUrl });
+      } else {
+        if (onDeleteStudentPhoto) {
+          await onDeleteStudentPhoto();
+        }
+        setPhotoOverride({ url: null });
+      }
+    } finally {
+      setPhotoBusy(false);
+    }
   };
 
   return (
@@ -190,47 +260,96 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
         </div>
 
         {/* Student Identification & WhatsApp Bar */}
-        <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
           {!editingContact ? (
             <>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 font-mono tabular-nums">
-                <span className="inline-flex items-center gap-1.5">
-                  <IdCard className="w-3.5 h-3.5 text-[#0B1F44]" />
-                  <span className="font-sans text-slate-500">DNI:</span>
-                  <strong className="text-slate-900">
-                    {student.dni || 'Sin registrar'}
-                  </strong>
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Phone className="w-3.5 h-3.5 text-emerald-700" />
-                  <span className="font-sans text-slate-500">WhatsApp:</span>
-                  {student.phone ? (
-                    <a
-                      href={`https://wa.me/51${student.phone}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
-                    >
-                      {student.phone}
-                    </a>
-                  ) : (
-                    <strong className="text-slate-900">Sin registrar</strong>
-                  )}
-                </span>
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                {displayedPhotoUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoViewerOpen(true)}
+                    title="Ver foto completa del alumno"
+                    className="group relative w-11 h-11 rounded-xl overflow-hidden border border-slate-300 bg-white shrink-0 cursor-pointer shadow-xs"
+                  >
+                    <img
+                      src={displayedPhotoUrl}
+                      alt={`Foto de ${student.fullName}`}
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute inset-0 bg-slate-950/0 group-hover:bg-slate-950/35 transition-colors flex items-center justify-center">
+                      <ZoomIn className="w-3.5 h-3.5 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                    </span>
+                  </button>
+                ) : (
+                  <div className="w-11 h-11 rounded-xl bg-[#0B1F44]/10 text-[#0B1F44] border border-[#0B1F44]/20 flex items-center justify-center shrink-0">
+                    <User className="w-5 h-5 opacity-75" />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 font-mono tabular-nums min-w-0">
+                  <span className="inline-flex items-center gap-1.5">
+                    <IdCard className="w-3.5 h-3.5 text-[#0B1F44]" />
+                    <span className="font-sans text-slate-500">DNI:</span>
+                    <strong className="text-slate-900">
+                      {student.dni || 'Sin registrar'}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-emerald-700" />
+                    <span className="font-sans text-slate-500">WhatsApp:</span>
+                    {student.phone ? (
+                      <a
+                        href={`https://wa.me/51${student.phone}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2"
+                      >
+                        {student.phone}
+                      </a>
+                    ) : (
+                      <strong className="text-slate-900">Sin registrar</strong>
+                    )}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-sans">
+                    <Layers className="w-3.5 h-3.5 text-blue-700" />
+                    <span className="text-slate-500">Cat./Turno:</span>
+                    <strong className="text-slate-900">
+                      {student.categoryShift || 'Sin especificar'}
+                    </strong>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-sans">
+                    <Users className="w-3.5 h-3.5 text-slate-600" />
+                    <span className="text-slate-500">Apoderado:</span>
+                    <strong className="text-slate-900">
+                      {student.guardianName || 'Sin registrar'}
+                    </strong>
+                  </span>
+                </div>
               </div>
               {canAddPayment && (
                 <button
                   type="button"
                   onClick={startContactEdit}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B1F44] hover:text-[#E03A24] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B1F44] hover:text-[#E03A24] transition-colors cursor-pointer shrink-0"
                 >
                   <Pencil className="w-3 h-3" />
-                  Editar DNI / WhatsApp
+                  Editar datos / foto
                 </button>
               )}
             </>
           ) : (
-            <div className="w-full flex flex-wrap items-center gap-2">
+            <div className="w-full space-y-2.5">
+              {onSaveStudentPhoto && (
+                <StudentPhotoField
+                  compact
+                  studentName={student.fullName}
+                  value={displayedPhotoUrl}
+                  disabled={photoBusy}
+                  onChange={(next) => void handlePhotoChange(next)}
+                  onPreview={() => setPhotoViewerOpen(true)}
+                />
+              )}
+              <div className="w-full flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5">
                 <span className="font-semibold text-slate-600">DNI:</span>
                 <input
@@ -243,7 +362,7 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
                     if (contactError) setContactError(null);
                   }}
                   placeholder="8 dígitos"
-                  className="w-28 px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
+                  className="w-24 px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
                 />
               </div>
               <div className="flex items-center gap-1.5">
@@ -258,7 +377,29 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
                     if (contactError) setContactError(null);
                   }}
                   placeholder="9 dígitos"
-                  className="w-32 px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
+                  className="w-28 px-2 py-1 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-slate-600">Cat./Turno:</span>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={categoryShiftDraft}
+                  onChange={(e) => setCategoryShiftDraft(e.target.value)}
+                  placeholder="Ej. Sub-14 · Tarde"
+                  className="w-36 px-2 py-1 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-slate-600">Apoderado:</span>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={guardianNameDraft}
+                  onChange={(e) => setGuardianNameDraft(e.target.value)}
+                  placeholder="Nombre del apoderado"
+                  className="w-40 px-2 py-1 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#0B1F44]"
                 />
               </div>
               <button
@@ -281,6 +422,7 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
                   {contactError}
                 </span>
               )}
+              </div>
             </div>
           )}
         </div>
@@ -579,6 +721,13 @@ export const StudentAccountModal: React.FC<StudentAccountModalProps> = ({
           </button>
         </div>
       </div>
+
+      <StudentPhotoViewerModal
+        isOpen={photoViewerOpen}
+        photoDataUrl={displayedPhotoUrl}
+        studentName={student.fullName}
+        onClose={() => setPhotoViewerOpen(false)}
+      />
     </div>
   );
 };

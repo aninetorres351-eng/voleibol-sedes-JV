@@ -38,6 +38,10 @@ import { createEmptyMonthLedger, createEmptyYearLedger } from '../utils/calculat
 import { roundCurrency } from '../utils/calendar';
 import { DEFAULT_BRANCH, sanitizeBranchFilter, sanitizeBranchId } from '../utils/branches';
 import { isValidEvidenceDataUrl } from '../utils/evidence';
+import {
+  isValidStudentPhotoDataUrl,
+  setCachedStudentPhoto,
+} from '../utils/studentPhoto';
 
 export interface FirestoreStudentDoc {
   id: string;
@@ -51,6 +55,9 @@ export interface FirestoreStudentDoc {
   fullName: string;
   dni: string;
   phone: string;
+  categoryShift?: string;
+  guardianName?: string;
+  photoKey?: string;
   pension: number;
   dailyPayments: Record<number, number>;
   order: number;
@@ -413,6 +420,18 @@ export function subscribeUserCollections(
           fullName: String(data.fullName ?? ''),
           dni: sanitizeExactDigits(data.dni, 8),
           phone: sanitizeExactDigits(data.phone, 9),
+          categoryShift:
+            typeof data.categoryShift === 'string'
+              ? data.categoryShift.trim().slice(0, 80)
+              : '',
+          guardianName:
+            typeof data.guardianName === 'string'
+              ? data.guardianName.trim().slice(0, 120)
+              : '',
+          photoKey:
+            typeof data.photoKey === 'string'
+              ? data.photoKey.trim().slice(0, 128)
+              : '',
           pension: roundCurrency(Number(data.pension ?? 0)),
           dailyPayments: sanitizeDailyMap(data.dailyPayments as Record<string, unknown>),
           order: Number(data.order ?? 0),
@@ -566,6 +585,9 @@ export function buildModalitiesTree(
       fullName: stu.fullName,
       dni: stu.dni,
       phone: stu.phone,
+      categoryShift: stu.categoryShift ?? '',
+      guardianName: stu.guardianName ?? '',
+      photoKey: stu.photoKey ?? '',
       pension: stu.pension,
       dailyPayments: stu.dailyPayments,
       order: stu.order,
@@ -618,6 +640,9 @@ export async function createStudentDoc(
       fullName: cleanName,
       dni: sanitizeExactDigits(student.dni ?? '', 8),
       phone: sanitizeExactDigits(student.phone ?? '', 9),
+      categoryShift: (student.categoryShift ?? '').trim().slice(0, 80),
+      guardianName: (student.guardianName ?? '').trim().slice(0, 120),
+      photoKey: (student.photoKey ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
       pension: Math.max(0, roundCurrency(student.pension)),
       dailyPayments: sanitizeDailyMap(student.dailyPayments),
       order: Math.max(0, order),
@@ -660,6 +685,9 @@ export async function createStudentsBatch(
           fullName: cleanName,
           dni: sanitizeExactDigits(item.student.dni ?? '', 8),
           phone: sanitizeExactDigits(item.student.phone ?? '', 9),
+          categoryShift: (item.student.categoryShift ?? '').trim().slice(0, 80),
+          guardianName: (item.student.guardianName ?? '').trim().slice(0, 120),
+          photoKey: (item.student.photoKey ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128),
           pension: Math.max(0, roundCurrency(item.student.pension)),
           dailyPayments: sanitizeDailyMap(item.student.dailyPayments),
           order: Math.max(0, item.order),
@@ -682,6 +710,9 @@ export async function updateStudentDoc(
     fullName?: string;
     dni?: string;
     phone?: string;
+    categoryShift?: string;
+    guardianName?: string;
+    photoKey?: string;
     pension?: number;
     dailyPayments?: Record<number, number>;
     order?: number;
@@ -706,6 +737,18 @@ export async function updateStudentDoc(
     if (patch.phone !== undefined) {
       payload.phone = sanitizeExactDigits(patch.phone, 9);
     }
+    if (patch.categoryShift !== undefined) {
+      payload.categoryShift = patch.categoryShift.trim().slice(0, 80);
+    }
+    if (patch.guardianName !== undefined) {
+      payload.guardianName = patch.guardianName.trim().slice(0, 120);
+    }
+    if (patch.photoKey !== undefined) {
+      payload.photoKey = patch.photoKey
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 128);
+    }
     if (patch.pension !== undefined) {
       payload.pension = Math.max(0, roundCurrency(patch.pension));
     }
@@ -725,6 +768,84 @@ export async function deleteStudentDoc(uid: string, studentId: string): Promise<
   const path = `users/${uid}/students/${studentId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'students', studentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function getStudentPhotoDoc(
+  uid: string,
+  photoKey: string
+): Promise<string | null> {
+  const safeKey = photoKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeKey) return null;
+  const path = `users/${uid}/studentPhotos/${safeKey}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'studentPhotos', safeKey));
+    if (!snap.exists()) {
+      setCachedStudentPhoto(safeKey, null);
+      return null;
+    }
+    const data = snap.data();
+    const url = typeof data.dataUrl === 'string' && isValidStudentPhotoDataUrl(data.dataUrl)
+      ? data.dataUrl
+      : null;
+    setCachedStudentPhoto(safeKey, url);
+    return url;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveStudentPhotoDoc(
+  uid: string,
+  branch: BranchId,
+  photoKey: string,
+  dataUrl: string,
+  sizeBytes: number
+): Promise<void> {
+  const safeKey = photoKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeKey || !isValidStudentPhotoDataUrl(dataUrl)) {
+    throw new Error('La foto no es válida o excede el tamaño máximo permitido.');
+  }
+  const safeSize = Math.min(220_000, Math.max(1, Math.trunc(sizeBytes)));
+  const path = `users/${uid}/studentPhotos/${safeKey}`;
+  const ref = doc(db, 'users', uid, 'studentPhotos', safeKey);
+  try {
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      await updateDoc(ref, {
+        dataUrl,
+        sizeBytes: safeSize,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        branch: sanitizeBranchId(branch),
+        studentKey: safeKey,
+        dataUrl,
+        sizeBytes: safeSize,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    setCachedStudentPhoto(safeKey, dataUrl);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStudentPhotoDoc(
+  uid: string,
+  photoKey: string
+): Promise<void> {
+  const safeKey = photoKey.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  if (!safeKey) return;
+  const path = `users/${uid}/studentPhotos/${safeKey}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'studentPhotos', safeKey));
+    setCachedStudentPhoto(safeKey, null);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

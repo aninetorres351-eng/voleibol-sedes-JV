@@ -172,8 +172,8 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'branch', 'modality', 'year', 'monthIndex', 'scopeKey',
-          'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order',
-          'createdAt', 'updatedAt'
+          'boleta', 'fullName', 'dni', 'phone', 'categoryShift', 'guardianName',
+          'photoKey', 'pension', 'dailyPayments', 'order', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string
         && data.ownerId == userId
@@ -190,6 +190,9 @@ service cloud.firestore {
         && data.fullName.size() <= 120
         && (!('dni' in data) || (data.dni is string && data.dni.size() <= 8 && data.dni.matches('^([0-9]{8})?$')))
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 9 && data.phone.matches('^([0-9]{9})?$')))
+        && (!('categoryShift' in data) || (data.categoryShift is string && data.categoryShift.size() <= 80))
+        && (!('guardianName' in data) || (data.guardianName is string && data.guardianName.size() <= 120))
+        && (!('photoKey' in data) || (data.photoKey is string && data.photoKey.size() <= 128 && data.photoKey.matches('^([a-zA-Z0-9_\\-]+)?$')))
         && (data.pension is int || data.pension is float)
         && data.pension >= 0
         && data.dailyPayments is map
@@ -412,6 +415,31 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidStudentPhotoRecord(data, userId, photoKey) {
+      return data.keys().hasAll([
+          'ownerId', 'branch', 'studentKey', 'dataUrl', 'sizeBytes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'branch', 'studentKey', 'dataUrl', 'sizeBytes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidBranch(data.branch)
+        && data.studentKey is string
+        && data.studentKey == photoKey
+        && isValidId(data.studentKey)
+        && data.dataUrl is string
+        && data.dataUrl.size() > 20
+        && data.dataUrl.size() <= 220000
+        && data.dataUrl.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$')
+        && data.sizeBytes is int
+        && data.sizeBytes > 0
+        && data.sizeBytes <= 220000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidGlobalConfig(data) {
       return data.keys().hasAll(['logoDataUrl', 'updatedAt'])
         && data.keys().hasOnly(['logoDataUrl', 'updatedAt'])
@@ -566,10 +594,10 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && (
             (!('branch' in existing()) && canEditBranchData(userId, incoming().branch) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
+              'boleta', 'fullName', 'dni', 'phone', 'categoryShift', 'guardianName', 'photoKey', 'pension', 'dailyPayments', 'order', 'branch', 'updatedAt'
             ])) ||
             (('branch' in existing()) && incoming().branch == existing().branch && incoming().diff(existing()).affectedKeys().hasOnly([
-              'boleta', 'fullName', 'dni', 'phone', 'pension', 'dailyPayments', 'order', 'updatedAt'
+              'boleta', 'fullName', 'dni', 'phone', 'categoryShift', 'guardianName', 'photoKey', 'pension', 'dailyPayments', 'order', 'updatedAt'
             ]))
           )
           && parentUserExists(userId);
@@ -736,6 +764,38 @@ service cloud.firestore {
         allow delete: if isValidId(userId)
           && isValidId(evidenceId)
           && isAnyWorkspaceAdmin(userId)
+          && parentUserExists(userId);
+      }
+
+      match /studentPhotos/{photoKey} {
+        allow get: if isValidId(userId)
+          && isValidId(photoKey)
+          && parentUserExists(userId)
+          && canReadBranchData(userId, existing().branch);
+        allow list: if false;
+        allow create: if isValidId(userId)
+          && isValidId(photoKey)
+          && isValidStudentPhotoRecord(incoming(), userId, photoKey)
+          && canEditBranchData(userId, incoming().branch)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isValidId(userId)
+          && isValidId(photoKey)
+          && isValidStudentPhotoRecord(incoming(), userId, photoKey)
+          && canEditBranchData(userId, existing().branch)
+          && incoming().ownerId == existing().ownerId
+          && incoming().branch == existing().branch
+          && incoming().studentKey == existing().studentKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dataUrl', 'sizeBytes', 'updatedAt'
+          ])
+          && parentUserExists(userId);
+        allow delete: if isValidId(userId)
+          && isValidId(photoKey)
+          && canEditBranchData(userId, existing().branch)
           && parentUserExists(userId);
       }
     }

@@ -84,6 +84,9 @@ export interface StudentPaymentRow {
   fullName: string;
   dni?: string;
   phone?: string;
+  categoryShift?: string;
+  guardianName?: string;
+  photoKey?: string;
   pension: number;
   dailyPayments: Record<number, number>;
   order?: number;

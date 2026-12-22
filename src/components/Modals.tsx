@@ -1,28 +1,43 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Banknote,
   Building2,
   Calendar,
+  Camera,
   Check,
+  CheckCircle2,
   Copy,
+  History,
   IdCard,
+  Layers,
+  Loader2,
   MapPin,
   Phone,
   Plus,
   Search,
   Smartphone,
+  Trash2,
+  Upload,
+  User,
+  UserPlus,
+  Users,
   Wallet,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   BranchFilter,
   BranchId,
   EvidenceDraft,
+  Modality,
   MonthIndex,
+  MovementRecord,
   PaymentMethod,
   StudentPaymentRow,
   YearLedgerData,
 } from '../types/club';
+import type { FirestoreStudentDoc } from '../data/firestoreService';
 import {
   formatSoles,
   getDaysInMonth,
@@ -39,8 +54,22 @@ import {
   getBranchShortLabel,
   sanitizeBranchId,
 } from '../utils/branches';
-import { getStudentDebt, getStudentTotalPaid } from '../utils/calculations';
+import {
+  buildGlobalStudentDirectory,
+  filterStudentDirectory,
+  findStudentEntryByDocId,
+  findStudentEntryByExactDni,
+  getTargetMonthStatus,
+  isExactDniQuery,
+  type StudentDirectoryEntry,
+} from '../utils/studentDirectory';
 import { EvidenceAttachmentInput } from './EvidenceComponents';
+import {
+  StudentPhotoField,
+  StudentPhotoViewerModal,
+  useStudentPhoto,
+} from './StudentPhotoComponents';
+import { compressStudentPhotoFile } from '../utils/studentPhoto';
 
 const PAYMENT_METHODS: Array<{
   value: PaymentMethod;
@@ -123,6 +152,8 @@ interface AddStudentModalProps {
   year: number;
   daysInMonth: number;
   selectedBranch: BranchFilter;
+  initialDni?: string;
+  returnToPayment?: boolean;
   onClose: () => void;
   onAdd: (payload: {
     targetBranch: BranchId;
@@ -130,6 +161,8 @@ interface AddStudentModalProps {
     fullName: string;
     dni: string;
     phone: string;
+    categoryShift: string;
+    guardianName: string;
     pension: number;
     initialYear?: number;
     initialMonthIndex?: MonthIndex;
@@ -138,6 +171,7 @@ interface AddStudentModalProps {
     initialReceiptNumber?: string;
     initialPaymentMethod?: PaymentMethod;
     initialEvidence?: EvidenceDraft;
+    photoDraft?: { dataUrl: string; sizeBytes: number };
   }) => void;
 }
 
@@ -146,6 +180,8 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
   monthIndex,
   year,
   selectedBranch,
+  initialDni = '',
+  returnToPayment = false,
   onClose,
   onAdd,
 }) => {
@@ -153,8 +189,10 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
     selectedBranch === 'ALL' ? DEFAULT_BRANCH : selectedBranch
   );
   const [fullName, setFullName] = useState('');
-  const [dni, setDni] = useState('');
+  const [dni, setDni] = useState(() => initialDni.replace(/\D/g, '').slice(0, 8));
   const [phone, setPhone] = useState('');
+  const [categoryShift, setCategoryShift] = useState('');
+  const [guardianName, setGuardianName] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
   const [pension, setPension] = useState('13.00');
   const [addInitialPayment, setAddInitialPayment] = useState(false);
@@ -166,6 +204,10 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
   const [initialPaymentMethod, setInitialPaymentMethod] =
     useState<PaymentMethod>('Efectivo');
   const [initialEvidence, setInitialEvidence] = useState<EvidenceDraft | null>(null);
+  const [photoDraft, setPhotoDraft] = useState<{
+    dataUrl: string;
+    sizeBytes: number;
+  } | null>(null);
   const initialDateInputRef = useRef<HTMLInputElement>(null);
 
   const parsedInitialDate = useMemo(
@@ -217,6 +259,8 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
       fullName: trimmedName,
       dni: cleanDni,
       phone: cleanPhone,
+      categoryShift: categoryShift.trim().slice(0, 80),
+      guardianName: guardianName.trim().slice(0, 120),
       pension: safePension,
       initialYear: hasInit ? parsedInitialDate.year : undefined,
       initialMonthIndex: hasInit ? parsedInitialDate.monthIndex : undefined,
@@ -225,6 +269,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
       initialReceiptNumber: hasInit ? initialReceiptNumber.trim() : undefined,
       initialPaymentMethod: hasInit ? initialPaymentMethod : undefined,
       initialEvidence: hasInit && initialEvidence ? initialEvidence : undefined,
+      photoDraft: photoDraft ?? undefined,
     });
     onClose();
   };
@@ -354,6 +399,48 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
             </div>
           )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Categoría / Turno
+              </label>
+              <div className="relative">
+                <Layers className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={categoryShift}
+                  onChange={(e) => setCategoryShift(e.target.value)}
+                  placeholder="Ej. Sub-14 · Tarde"
+                  className="w-full pl-8 pr-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1F44]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Apoderado / Tutor
+              </label>
+              <div className="relative">
+                <Users className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={guardianName}
+                  onChange={(e) => setGuardianName(e.target.value)}
+                  placeholder="Ej. María Mendoza"
+                  className="w-full pl-8 pr-2.5 py-2 text-xs font-medium border border-slate-300 rounded-lg focus:outline-none focus:border-[#0B1F44]"
+                />
+              </div>
+            </div>
+          </div>
+
+          <StudentPhotoField
+            studentName={fullName.trim() || 'Nuevo alumno'}
+            value={photoDraft?.dataUrl ?? null}
+            onChange={setPhotoDraft}
+          />
+
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Pensión Mensual (S/) *
@@ -374,6 +461,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
             </div>
           </div>
 
+          {!returnToPayment && (
           <div className="pt-1 border-t border-slate-100">
             <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
               <input
@@ -478,6 +566,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
               </div>
             )}
           </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
@@ -492,7 +581,7 @@ export const AddStudentModal: React.FC<AddStudentModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#E03A24] hover:bg-[#C82E1A] rounded-lg shadow-xs transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Guardar Alumno
+              {returnToPayment ? 'Guardar y Volver al Pago' : 'Guardar Alumno'}
             </button>
           </div>
         </form>
@@ -515,6 +604,9 @@ interface ImportStudentsModalProps {
       fullName: string;
       dni?: string;
       phone?: string;
+      categoryShift?: string;
+      guardianName?: string;
+      photoKey?: string;
       pension: number;
     }>,
     targetBranch: BranchId
@@ -628,6 +720,9 @@ export const ImportStudentsModal: React.FC<ImportStudentsModalProps> = ({
         fullName: s.fullName,
         dni: s.dni ?? '',
         phone: s.phone ?? '',
+        categoryShift: s.categoryShift ?? '',
+        guardianName: s.guardianName ?? '',
+        photoKey: s.photoKey ?? '',
         pension: s.pension,
       })),
       effectiveTargetBranch
@@ -1042,13 +1137,30 @@ export const AddExpenseModal: React.FC<AddExpenseModalProps> = ({
 
 interface RegisterPaymentModalProps {
   isOpen: boolean;
+  workspaceOwnerId: string;
   activeYear: number;
   activeMonthIndex: MonthIndex;
+  activeModality: Modality;
   selectedBranch: BranchFilter;
-  yearsData: Record<number, YearLedgerData>;
+  allStudentDocs: FirestoreStudentDoc[];
+  allMovements: MovementRecord[];
   initialStudentId?: string;
+  initialStudentOverride?: StudentDirectoryEntry | null;
   initialDateStr?: string;
   onClose: () => void;
+  onRequestCreateStudent?: (prefillDni: string, currentDateStr: string) => void;
+  onSaveStudentPhoto?: (params: {
+    targetBranch: BranchId;
+    dni: string;
+    docIds: string[];
+    currentPhotoKey: string;
+    dataUrl: string;
+    sizeBytes: number;
+  }) => Promise<string | null> | void;
+  onDeleteStudentPhoto?: (params: {
+    docIds: string[];
+    currentPhotoKey: string;
+  }) => Promise<void> | void;
   onSavePayment: (payload: {
     targetBranch: BranchId;
     targetYear: number;
@@ -1056,6 +1168,11 @@ interface RegisterPaymentModalProps {
     day: number;
     studentId?: string;
     studentName: string;
+    dni?: string;
+    phone?: string;
+    categoryShift?: string;
+    guardianName?: string;
+    photoKey?: string;
     pension: number;
     amount: number;
     receiptNumber: string;
@@ -1066,101 +1183,168 @@ interface RegisterPaymentModalProps {
 
 export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
   isOpen,
-  activeYear,
-  activeMonthIndex,
+  workspaceOwnerId,
+  activeModality,
   selectedBranch,
-  yearsData,
+  allStudentDocs,
+  allMovements,
   initialStudentId,
+  initialStudentOverride,
   initialDateStr,
   onClose,
+  onRequestCreateStudent,
+  onSaveStudentPhoto,
+  onDeleteStudentPhoto,
   onSavePayment,
 }) => {
   const [dateStr, setDateStr] = useState<string>(
     () => initialDateStr || getTodayDateString()
   );
-  const [studentSearch, setStudentSearch] = useState('');
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    () => initialStudentId || ''
+
+  // Global club student directory (all months, years, modalities, and permitted branches)
+  const directory = useMemo(() => {
+    const built = buildGlobalStudentDirectory(allStudentDocs, allMovements);
+    if (
+      initialStudentOverride &&
+      !built.some(
+        (e) =>
+          e.key === initialStudentOverride.key ||
+          e.latestDocId === initialStudentOverride.latestDocId ||
+          (initialStudentOverride.dni && e.dni === initialStudentOverride.dni)
+      )
+    ) {
+      return [initialStudentOverride, ...built];
+    }
+    return built;
+  }, [allStudentDocs, allMovements, initialStudentOverride]);
+
+  const initialMatch = useMemo(() => {
+    if (initialStudentOverride) return initialStudentOverride;
+    return findStudentEntryByDocId(directory, initialStudentId);
+  }, [directory, initialStudentId, initialStudentOverride]);
+
+  const [studentSearch, setStudentSearch] = useState(
+    () => initialStudentOverride?.dni || ''
   );
-  const [amountStr, setAmountStr] = useState('');
-  const [receiptNumber, setReceiptNumber] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Efectivo');
-  const [evidence, setEvidence] = useState<EvidenceDraft | null>(null);
-  const paymentDateInputRef = useRef<HTMLInputElement>(null);
+  const [selectedKey, setSelectedKey] = useState<string>(
+    () => initialMatch?.key ?? ''
+  );
+  const [autoMatchedByDni, setAutoMatchedByDni] = useState(false);
 
-  // Parse selected date into year, monthIndex, day
   const parsedDate = useMemo(() => parseDateInput(dateStr), [dateStr]);
-
   const targetDaysInMonth = useMemo(
     () => getDaysInMonth(parsedDate.year, parsedDate.monthIndex),
     [parsedDate.year, parsedDate.monthIndex]
   );
-
   const safeDay = Math.min(parsedDate.day, targetDaysInMonth);
 
-  const targetMonthStudents = useMemo(
-    () => yearsData[parsedDate.year]?.[parsedDate.monthIndex]?.students ?? [],
-    [yearsData, parsedDate.year, parsedDate.monthIndex]
+  const computeSuggestedAmount = (
+    entry: StudentDirectoryEntry | null,
+    targetDateStr: string
+  ): { value: string; isAuto: boolean } => {
+    if (!entry) return { value: '', isAuto: false };
+    const p = parseDateInput(targetDateStr);
+    const dim = getDaysInMonth(p.year, p.monthIndex);
+    const d = Math.min(p.day, dim);
+    const status = getTargetMonthStatus(
+      entry,
+      p.year,
+      p.monthIndex,
+      sanitizeBranchId(entry.branch),
+      activeModality,
+      d
+    );
+    if (status.isFullyPaid) {
+      return { value: '', isAuto: false };
+    }
+    if (status.debt > 0) {
+      return { value: status.debt.toFixed(2), isAuto: true };
+    }
+    if (entry.usualPension > 0) {
+      return { value: entry.usualPension.toFixed(2), isAuto: true };
+    }
+    return { value: '', isAuto: false };
+  };
+
+  const initialSuggestion = useMemo(
+    () => computeSuggestedAmount(initialMatch, initialDateStr || getTodayDateString()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
 
-  const activeMonthStudents = useMemo(
-    () => yearsData[activeYear]?.[activeMonthIndex]?.students ?? [],
-    [yearsData, activeYear, activeMonthIndex]
+  const [amountStr, setAmountStr] = useState<string>(() => initialSuggestion.value);
+  const [amountIsAuto, setAmountIsAuto] = useState<boolean>(() => initialSuggestion.isAuto);
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Efectivo');
+  const [evidence, setEvidence] = useState<EvidenceDraft | null>(null);
+  const [quickPhotoBusy, setQuickPhotoBusy] = useState(false);
+  const [quickPhotoError, setQuickPhotoError] = useState<string | null>(null);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
+  const [photoOverrides, setPhotoOverrides] = useState<
+    Record<string, { key: string; url: string | null }>
+  >({});
+  const paymentDateInputRef = useRef<HTMLInputElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
+  const quickPhotoUploadRef = useRef<HTMLInputElement>(null);
+  const quickPhotoCameraRef = useRef<HTMLInputElement>(null);
+
+  const filteredDirectory = useMemo(
+    () => filterStudentDirectory(directory, studentSearch),
+    [directory, studentSearch]
   );
 
-  // Use students of the chosen date's month if populated; otherwise fall back to active month's roster
-  const usingFallbackRoster =
-    targetMonthStudents.length === 0 && activeMonthStudents.length > 0;
-  const sourceStudents = usingFallbackRoster
-    ? activeMonthStudents
-    : targetMonthStudents;
+  const selectedEntry = useMemo(() => {
+    if (selectedKey) {
+      const byKey = directory.find((e) => e.key === selectedKey);
+      if (byKey) return byKey;
+    }
+    if (initialStudentOverride && !studentSearch.trim()) {
+      return initialStudentOverride;
+    }
+    if (initialStudentId && !studentSearch.trim()) {
+      return findStudentEntryByDocId(directory, initialStudentId);
+    }
+    return null;
+  }, [directory, selectedKey, initialStudentOverride, initialStudentId, studentSearch]);
 
-  const filteredStudents = useMemo(() => {
-    const q = studentSearch.trim().toLowerCase();
-    if (!q) return sourceStudents;
-    return sourceStudents.filter(
-      (s) =>
-        s.fullName.toLowerCase().includes(q) ||
-        s.boleta.toLowerCase().includes(q) ||
-        getBranchLabel(s.branch).toLowerCase().includes(q)
-    );
-  }, [sourceStudents, studentSearch]);
+  const activePhotoOverride = selectedEntry
+    ? photoOverrides[selectedEntry.key]
+    : undefined;
+  const effectivePhotoKey =
+    activePhotoOverride?.key ?? selectedEntry?.photoKey ?? '';
+  const { photoDataUrl: fetchedPhotoUrl, loading: photoLoading } = useStudentPhoto(
+    workspaceOwnerId,
+    effectivePhotoKey
+  );
+  const displayedPhotoUrl =
+    activePhotoOverride !== undefined ? activePhotoOverride.url : fetchedPhotoUrl;
 
-  // Determine effective selected student
-  const selectedStudent = useMemo(() => {
-    const explicit = sourceStudents.find((s) => s.id === selectedStudentId);
-    if (explicit) return explicit;
-    // Default to first student with debt in target month, else first in list
-    const withDebt = sourceStudents.find(
-      (s) => getStudentDebt(s, targetDaysInMonth) > 0
-    );
-    return withDebt ?? sourceStudents[0] ?? null;
-  }, [sourceStudents, selectedStudentId, targetDaysInMonth]);
+  const trimmedQuery = studentSearch.trim();
+  const isFullDniTyped = isExactDniQuery(trimmedQuery);
+  const exactDniMatch = useMemo(
+    () => (isFullDniTyped ? findStudentEntryByExactDni(directory, trimmedQuery) : null),
+    [directory, isFullDniTyped, trimmedQuery]
+  );
+  const isDniNotFound = isFullDniTyped && !exactDniMatch;
 
   if (!isOpen) return null;
 
-  const resolvedBranch: BranchId = selectedStudent
-    ? sanitizeBranchId(selectedStudent.branch)
+  const resolvedBranch: BranchId = selectedEntry
+    ? sanitizeBranchId(selectedEntry.branch)
     : selectedBranch === 'ALL'
     ? DEFAULT_BRANCH
     : selectedBranch;
 
-  const selectedDebt = selectedStudent
-    ? usingFallbackRoster
-      ? roundCurrency(selectedStudent.pension)
-      : getStudentDebt(selectedStudent, targetDaysInMonth)
-    : 0;
-
-  const selectedPaid = selectedStudent
-    ? usingFallbackRoster
-      ? 0
-      : getStudentTotalPaid(selectedStudent, targetDaysInMonth)
-    : 0;
-
-  const existingDayAmount =
-    selectedStudent && !usingFallbackRoster
-      ? selectedStudent.dailyPayments[safeDay] || 0
-      : 0;
+  const targetStatus = selectedEntry
+    ? getTargetMonthStatus(
+        selectedEntry,
+        parsedDate.year,
+        parsedDate.monthIndex,
+        resolvedBranch,
+        activeModality,
+        safeDay
+      )
+    : null;
 
   const parsedInputAmount = parseFloat(amountStr.replace(',', '.'));
   const validAmount =
@@ -1168,24 +1352,155 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
       ? roundCurrency(parsedInputAmount)
       : 0;
 
+  const applySelection = (
+    entry: StudentDirectoryEntry,
+    viaDniAuto = false,
+    nextDateStr = dateStr
+  ) => {
+    setSelectedKey(entry.key);
+    setAutoMatchedByDni(viaDniAuto);
+    const suggestion = computeSuggestedAmount(entry, nextDateStr);
+    setAmountStr(suggestion.value);
+    setAmountIsAuto(suggestion.isAuto);
+    window.setTimeout(() => {
+      amountInputRef.current?.focus();
+    }, 30);
+  };
+
+  const handleSearchChange = (rawValue: string) => {
+    setStudentSearch(rawValue);
+    const clean = rawValue.trim();
+
+    if (!clean) {
+      setSelectedKey('');
+      setAutoMatchedByDni(false);
+      setAmountStr('');
+      setAmountIsAuto(false);
+      return;
+    }
+
+    if (isExactDniQuery(clean)) {
+      const match = findStudentEntryByExactDni(directory, clean);
+      if (match) {
+        applySelection(match, true);
+      } else {
+        setSelectedKey('');
+        setAutoMatchedByDni(false);
+        setAmountStr('');
+        setAmountIsAuto(false);
+      }
+      return;
+    }
+
+    if (autoMatchedByDni) {
+      setAutoMatchedByDni(false);
+    }
+  };
+
+  const handleDateChange = (nextDateStr: string) => {
+    setDateStr(nextDateStr);
+    if (selectedEntry && amountIsAuto) {
+      const suggestion = computeSuggestedAmount(selectedEntry, nextDateStr);
+      setAmountStr(suggestion.value);
+      setAmountIsAuto(suggestion.isAuto);
+    }
+  };
+
+  const handleClearSearch = () => {
+    setStudentSearch('');
+    setSelectedKey('');
+    setAutoMatchedByDni(false);
+    setAmountStr('');
+    setAmountIsAuto(false);
+  };
+
   const handleAutocompleteDebt = () => {
-    if (selectedDebt > 0) {
-      setAmountStr(selectedDebt.toFixed(2));
+    if (!targetStatus) return;
+    if (targetStatus.debt > 0) {
+      setAmountStr(targetStatus.debt.toFixed(2));
+      setAmountIsAuto(false);
+    } else if (selectedEntry && selectedEntry.usualPension > 0) {
+      setAmountStr(selectedEntry.usualPension.toFixed(2));
+      setAmountIsAuto(false);
+    }
+  };
+
+  const handleQuickPhotoFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedEntry || !onSaveStudentPhoto) return;
+
+    setQuickPhotoBusy(true);
+    setQuickPhotoError(null);
+    try {
+      const compressed = await compressStudentPhotoFile(file);
+      const savedKey =
+        (await onSaveStudentPhoto({
+          targetBranch: resolvedBranch,
+          dni: selectedEntry.dni,
+          docIds: Array.from(selectedEntry.recordIds),
+          currentPhotoKey: effectivePhotoKey,
+          dataUrl: compressed.dataUrl,
+          sizeBytes: compressed.sizeBytes,
+        })) ?? effectivePhotoKey;
+      setPhotoOverrides((prev) => ({
+        ...prev,
+        [selectedEntry.key]: { key: savedKey, url: compressed.dataUrl },
+      }));
+    } catch (err) {
+      setQuickPhotoError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo guardar la foto del alumno.'
+      );
+    } finally {
+      setQuickPhotoBusy(false);
+    }
+  };
+
+  const handleQuickPhotoDelete = async () => {
+    if (!selectedEntry || !onDeleteStudentPhoto) return;
+    setQuickPhotoBusy(true);
+    setQuickPhotoError(null);
+    try {
+      await onDeleteStudentPhoto({
+        docIds: Array.from(selectedEntry.recordIds),
+        currentPhotoKey: effectivePhotoKey,
+      });
+      setPhotoOverrides((prev) => ({
+        ...prev,
+        [selectedEntry.key]: { key: '', url: null },
+      }));
+    } catch (err) {
+      setQuickPhotoError(
+        err instanceof Error
+          ? err.message
+          : 'No se pudo eliminar la foto del alumno.'
+      );
+    } finally {
+      setQuickPhotoBusy(false);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudent || validAmount <= 0) return;
+    if (!selectedEntry || !targetStatus || validAmount <= 0) return;
 
     onSavePayment({
       targetBranch: resolvedBranch,
       targetYear: parsedDate.year,
       targetMonthIndex: parsedDate.monthIndex,
       day: safeDay,
-      studentId: usingFallbackRoster ? undefined : selectedStudent.id,
-      studentName: selectedStudent.fullName,
-      pension: selectedStudent.pension,
+      studentId: targetStatus.existingDoc?.id,
+      studentName: selectedEntry.fullName,
+      dni: selectedEntry.dni,
+      phone: selectedEntry.phone,
+      categoryShift: selectedEntry.categoryShift,
+      guardianName: selectedEntry.guardianName,
+      photoKey: effectivePhotoKey,
+      pension: targetStatus.pension,
       amount: validAmount,
       receiptNumber: receiptNumber.trim(),
       paymentMethod,
@@ -1194,13 +1509,19 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
     onClose();
   };
 
+  const isFromDifferentPeriodOrScope = Boolean(
+    selectedEntry &&
+      targetStatus &&
+      !targetStatus.existsInTargetMonth
+  );
+
   return (
     <div className="fixed inset-0 z-50 bg-[#0B1F44]/60 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="register-payment-title"
-        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg max-h-[92vh] overflow-hidden flex flex-col"
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] overflow-hidden flex flex-col"
       >
         <div className="px-5 py-4 bg-gradient-to-r from-[#0B1F44] to-emerald-900 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">
@@ -1215,7 +1536,7 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
                 Registrar Pago Rápido / Abono
               </h3>
               <p className="text-xs text-emerald-100 mt-0.5">
-                {getBranchLabel(resolvedBranch)} · Día {safeDay} de{' '}
+                {getBranchLabel(resolvedBranch)} · {activeModality} · Día {safeDay} de{' '}
                 {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year}
               </p>
             </div>
@@ -1240,7 +1561,7 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setDateStr(getTodayDateString())}
+                  onClick={() => handleDateChange(getTodayDateString())}
                   className="text-[11px] font-bold text-[#0B1F44] hover:text-emerald-700 cursor-pointer"
                 >
                   Hoy
@@ -1260,7 +1581,7 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
                   type="date"
                   required
                   value={dateStr}
-                  onChange={(e) => setDateStr(e.target.value)}
+                  onChange={(e) => handleDateChange(e.target.value)}
                   className="w-full pl-8 pr-3 py-2 text-xs font-mono font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700 cursor-pointer"
                 />
               </div>
@@ -1271,210 +1592,545 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
                 Destino en tabla
               </label>
               <div className="px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 rounded-lg tabular-nums">
-                {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year} · Día {safeDay}
+                {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year} · Día {safeDay} ({activeModality})
               </div>
             </div>
           </div>
 
-          {/* Student Search & Selection */}
+          {/* Global Student Directory Search */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Seleccionar Alumno ({sourceStudents.length} disponibles)
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-semibold text-slate-700">
+                Directorio General del Club ({directory.length}{' '}
+                {directory.length === 1 ? 'alumno' : 'alumnos'})
+              </label>
+              {selectedEntry && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedKey('');
+                    setAutoMatchedByDni(false);
+                  }}
+                  className="text-[11px] font-semibold text-[#0B1F44] hover:text-emerald-700 underline underline-offset-2 cursor-pointer"
+                >
+                  Cambiar alumno
+                </button>
+              )}
+            </div>
+
             <div className="relative mb-2">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                autoFocus={!initialStudentId && !initialStudentOverride}
                 value={studentSearch}
-                onChange={(e) => setStudentSearch(e.target.value)}
-                placeholder="Buscar alumno por nombre..."
-                className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="Buscar por DNI (8 dígitos) o nombre del alumno..."
+                className={`w-full pl-8 pr-8 py-2 text-xs bg-white border rounded-lg focus:outline-none transition-colors ${
+                  autoMatchedByDni
+                    ? 'border-emerald-500 ring-1 ring-emerald-200'
+                    : isDniNotFound
+                    ? 'border-amber-400 ring-1 ring-amber-200'
+                    : 'border-slate-300 focus:border-emerald-700'
+                }`}
               />
+              {studentSearch && (
+                <button
+                  type="button"
+                  onClick={handleClearSearch}
+                  aria-label="Limpiar búsqueda"
+                  className="p-1 text-slate-400 hover:text-slate-700 absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            {sourceStudents.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-500 border border-slate-200 rounded-lg bg-slate-50">
-                No hay alumnos registrados en este mes. Agrega un alumno primero.
+            {autoMatchedByDni && selectedEntry && (
+              <div className="mb-2 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>Alumno encontrado y seleccionado automáticamente por DNI exacto.</span>
               </div>
-            ) : (
-              <div className="border border-slate-200 rounded-lg max-h-36 overflow-y-auto divide-y divide-slate-100">
-                {filteredStudents.length === 0 ? (
-                  <div className="p-3 text-center text-xs text-slate-500">
-                    No se encontraron alumnos con "{studentSearch}".
-                  </div>
-                ) : (
-                  filteredStudents.map((stu) => {
-                    const isSelected = selectedStudent?.id === stu.id;
-                    const debt = usingFallbackRoster
-                      ? stu.pension
-                      : getStudentDebt(stu, targetDaysInMonth);
-                    return (
-                      <button
-                        key={stu.id}
-                        type="button"
-                        onClick={() => setSelectedStudentId(stu.id)}
-                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
-                          isSelected
-                            ? 'bg-emerald-50 text-emerald-950 font-semibold'
-                            : 'hover:bg-slate-50 text-slate-800'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
-                              isSelected
-                                ? 'bg-emerald-700 border-emerald-700 text-white'
-                                : 'border-slate-300 bg-white'
-                            }`}
-                          >
-                            {isSelected && <Check className="w-2.5 h-2.5" />}
-                          </span>
-                          <span className="truncate">{stu.fullName}</span>
-                          {selectedBranch === 'ALL' && stu.branch && (
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${getBranchBadgeClasses(
-                                stu.branch
-                              )}`}
-                            >
-                              {getBranchShortLabel(stu.branch)}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-right font-mono tabular-nums shrink-0">
-                          {debt > 0 ? (
-                            <span className="text-rose-700 font-semibold">
-                              Debe {formatSoles(debt)}
-                            </span>
-                          ) : (
-                            <span className="text-emerald-700 font-medium">
-                              Al día
-                            </span>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })
+            )}
+
+            {/* Case: 8-digit DNI typed and NOT found */}
+            {isDniNotFound ? (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-center space-y-2.5">
+                <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-amber-100 text-amber-700">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-amber-950">
+                    DNI <span className="font-mono">{trimmedQuery}</span> no encontrado
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    No existe ningún alumno registrado con este DNI en el directorio general del club.
+                  </p>
+                </div>
+                {onRequestCreateStudent && (
+                  <button
+                    type="button"
+                    onClick={() => onRequestCreateStudent(trimmedQuery, dateStr)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#E03A24] hover:bg-[#C82E1A] rounded-lg shadow-xs cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Registrar nuevo alumno con este DNI
+                  </button>
                 )}
               </div>
-            )}
-
-            {usingFallbackRoster && (
-              <p className="text-[11px] text-amber-700 mt-1.5">
-                {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year} aún no tiene alumnos; se inscribirá automáticamente al alumno seleccionado al guardar.
-              </p>
-            )}
-          </div>
-
-          {/* Selected Student Summary + Receipt + Amount + Evidence */}
-          {selectedStudent && (
-            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs border-b border-slate-200 pb-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-semibold text-slate-900 truncate">
-                    {selectedStudent.fullName}
-                  </span>
-                  {selectedBranch === 'ALL' && (
-                    <span
-                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${getBranchBadgeClasses(
-                        resolvedBranch
-                      )}`}
+            ) : !selectedEntry ? (
+              directory.length === 0 ? (
+                <div className="p-4 text-center space-y-2.5 border border-slate-200 rounded-lg bg-slate-50">
+                  <p className="text-xs text-slate-600">
+                    Aún no hay alumnos registrados en el directorio del club.
+                  </p>
+                  {onRequestCreateStudent && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRequestCreateStudent(
+                          /^\d+$/.test(trimmedQuery) ? trimmedQuery.slice(0, 8) : '',
+                          dateStr
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#E03A24] hover:bg-[#C82E1A] rounded-lg cursor-pointer"
                     >
-                      {getBranchShortLabel(resolvedBranch)}
-                    </span>
+                      <Plus className="w-3.5 h-3.5" />
+                      Registrar nuevo alumno
+                    </button>
                   )}
                 </div>
-                <div className="flex items-center gap-3 font-mono tabular-nums text-[11px]">
-                  <span className="text-slate-600">
-                    Pensión: {formatSoles(selectedStudent.pension)}
-                  </span>
-                  <span className="text-slate-600">
-                    Pagado: {formatSoles(selectedPaid)}
-                  </span>
-                  <span
-                    className={
-                      selectedDebt > 0
-                        ? 'text-rose-700 font-bold'
-                        : 'text-emerald-700 font-bold'
-                    }
-                  >
-                    Adeuda: {formatSoles(selectedDebt)}
-                  </span>
-                </div>
-              </div>
+              ) : (
+                <div className="border border-slate-200 rounded-lg max-h-44 overflow-y-auto divide-y divide-slate-100">
+                  {filteredDirectory.length === 0 ? (
+                    <div className="p-4 text-center space-y-2">
+                      <p className="text-xs text-slate-500">
+                        No se encontraron alumnos con "{studentSearch}".
+                      </p>
+                      {onRequestCreateStudent && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRequestCreateStudent(
+                              /^\d+$/.test(trimmedQuery) ? trimmedQuery.slice(0, 8) : '',
+                              dateStr
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[#E03A24] bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Registrar nuevo alumno
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    filteredDirectory.map((entry) => {
+                      const status = getTargetMonthStatus(
+                        entry,
+                        parsedDate.year,
+                        parsedDate.monthIndex,
+                        sanitizeBranchId(entry.branch),
+                        activeModality,
+                        safeDay
+                      );
+                      return (
+                        <button
+                          key={entry.key}
+                          type="button"
+                          onClick={() => applySelection(entry, false)}
+                          className="w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs hover:bg-emerald-50/60 text-slate-800 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {entry.fullName}
+                              </span>
+                              <span
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${getBranchBadgeClasses(
+                                  entry.branch
+                                )}`}
+                              >
+                                {getBranchShortLabel(entry.branch)}
+                              </span>
+                              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                                {entry.modality}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 mt-0.5 text-[11px] text-slate-500 font-mono">
+                              <span>
+                                DNI: {entry.dni || 'Sin registrar'}
+                              </span>
+                              {!status.existsInTargetMonth && (
+                                <span className="font-sans text-sky-700">
+                                  · Últ.: {MONTH_NAMES[entry.latestMonthIndex]} {entry.latestYear}
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    N° de Boleta / Comprobante
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={40}
-                    value={receiptNumber}
-                    onChange={(e) => setReceiptNumber(e.target.value)}
-                    placeholder="Ej. Bol. 001-045"
-                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
-                  />
+                          <div className="text-right font-mono tabular-nums shrink-0 text-[11px]">
+                            {status.existsInTargetMonth ? (
+                              status.debt > 0 ? (
+                                <span className="text-rose-700 font-bold">
+                                  Debe {formatSoles(status.debt)}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-700 font-bold">
+                                  Al día
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-sky-700 font-semibold">
+                                Pensión {formatSoles(entry.usualPension)}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
+              )
+            ) : null}
+          </div>
 
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Monto a cobrar (S/) *
-                    </label>
-                    {selectedDebt > 0 ? (
+          {/* Selected Student Complete Summary Card + Payment Form */}
+          {selectedEntry && targetStatus && (
+            <div className="space-y-3">
+              {/* Ficha Resumen del Alumno */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5">
+                  <div className="flex items-start gap-3 min-w-0">
+                    {displayedPhotoUrl ? (
                       <button
                         type="button"
-                        onClick={handleAutocompleteDebt}
-                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 cursor-pointer tabular-nums"
+                        onClick={() => setPhotoViewerOpen(true)}
+                        title="Haz clic para ver la foto completa"
+                        className="group relative w-12 h-12 rounded-xl overflow-hidden border border-slate-300 bg-white shrink-0 cursor-pointer shadow-xs"
                       >
-                        Completar ({formatSoles(selectedDebt)})
+                        <img
+                          src={displayedPhotoUrl}
+                          alt={`Foto de ${selectedEntry.fullName}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-slate-950/0 group-hover:bg-slate-950/35 transition-colors flex items-center justify-center">
+                          <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </span>
                       </button>
                     ) : (
-                      <span className="text-[11px] text-emerald-700 font-medium">
-                        Al día
-                      </span>
+                      <div className="w-12 h-12 rounded-xl bg-[#0B1F44] text-white flex items-center justify-center shrink-0 shadow-xs">
+                        {photoLoading || quickPhotoBusy ? (
+                          <Loader2 className="w-5 h-5 animate-spin text-blue-200" />
+                        ) : (
+                          <User className="w-5 h-5" />
+                        )}
+                      </div>
                     )}
+                    <div className="min-w-0">
+                      <h4 className="text-xs sm:text-sm font-bold text-[#0B1F44] truncate">
+                        {selectedEntry.fullName}
+                      </h4>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${getBranchBadgeClasses(
+                            resolvedBranch
+                          )}`}
+                        >
+                          {getBranchLabel(resolvedBranch)}
+                        </span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-50 text-[#0B1F44] border border-blue-200">
+                          {selectedEntry.modality}
+                        </span>
+                      </div>
+
+                      {onSaveStudentPhoto && (
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                          <button
+                            type="button"
+                            disabled={quickPhotoBusy}
+                            onClick={() => quickPhotoUploadRef.current?.click()}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#0B1F44] hover:text-[#E03A24] disabled:opacity-50 cursor-pointer transition-colors"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>{displayedPhotoUrl ? 'Cambiar foto' : 'Subir foto'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={quickPhotoBusy}
+                            onClick={() => quickPhotoCameraRef.current?.click()}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-50 cursor-pointer transition-colors"
+                          >
+                            <Camera className="w-3 h-3" />
+                            <span>Tomar</span>
+                          </button>
+                          {displayedPhotoUrl && onDeleteStudentPhoto && (
+                            <button
+                              type="button"
+                              disabled={quickPhotoBusy}
+                              onClick={() => void handleQuickPhotoDelete()}
+                              className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Quitar</span>
+                            </button>
+                          )}
+                          <input
+                            ref={quickPhotoUploadRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp,image/gif"
+                            onChange={handleQuickPhotoFile}
+                            className="hidden"
+                          />
+                          <input
+                            ref={quickPhotoCameraRef}
+                            type="file"
+                            accept="image/*"
+                            capture="user"
+                            onChange={handleQuickPhotoFile}
+                            className="hidden"
+                          />
+                        </div>
+                      )}
+
+                      {quickPhotoError && (
+                        <p className="text-[10px] font-medium text-rose-700 mt-1">
+                          {quickPhotoError}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right font-mono tabular-nums shrink-0">
+                    <div className="text-[10px] font-sans text-slate-500">
+                      Pensión habitual
+                    </div>
+                    <div className="text-xs font-bold text-[#0B1F44]">
+                      {formatSoles(targetStatus.pension)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                      <IdCard className="w-3 h-3" />
+                      DNI
+                    </div>
+                    <div className="font-mono font-semibold text-slate-800 mt-0.5 truncate">
+                      {selectedEntry.dni || 'Sin registrar'}
+                    </div>
                   </div>
 
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-500">
-                      S/
+                  <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                      <Layers className="w-3 h-3" />
+                      Categoría / Turno
+                    </div>
+                    <div className="font-semibold text-slate-800 mt-0.5 truncate">
+                      {selectedEntry.categoryShift || 'Sin especificar'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                      <Users className="w-3 h-3" />
+                      Apoderado
+                    </div>
+                    <div className="font-semibold text-slate-800 mt-0.5 truncate">
+                      {selectedEntry.guardianName || 'Sin registrar'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                    <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                      <Phone className="w-3 h-3 text-emerald-600" />
+                      Teléfono
+                    </div>
+                    {selectedEntry.phone ? (
+                      <a
+                        href={`https://wa.me/51${selectedEntry.phone}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 mt-0.5 block truncate"
+                      >
+                        {selectedEntry.phone}
+                      </a>
+                    ) : (
+                      <div className="font-semibold text-slate-500 mt-0.5 truncate">
+                        Sin registrar
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Target Month Status + Last Recorded Payment */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px]">
+                  <div className="flex items-center gap-3 font-mono tabular-nums">
+                    <span className="text-slate-600">
+                      Pagado ({MONTH_NAMES[parsedDate.monthIndex]}):{' '}
+                      <strong className="text-emerald-700">
+                        {formatSoles(targetStatus.paid)}
+                      </strong>
                     </span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.01"
-                      required
-                      autoFocus={Boolean(initialStudentId)}
-                      value={amountStr}
-                      onChange={(e) => setAmountStr(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700 tabular-nums"
-                    />
+                    <span
+                      className={
+                        targetStatus.debt > 0
+                          ? 'text-rose-700 font-bold'
+                          : 'text-emerald-700 font-bold'
+                      }
+                    >
+                      {targetStatus.debt > 0
+                        ? `Adeuda: ${formatSoles(targetStatus.debt)}`
+                        : 'Al día'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-slate-600">
+                    <History className="w-3 h-3 text-slate-400 shrink-0" />
+                    {selectedEntry.lastPayment ? (
+                      <span className="truncate">
+                        Último pago:{' '}
+                        <strong className="font-mono text-slate-800">
+                          {selectedEntry.lastPayment.dateLabel}
+                        </strong>{' '}
+                        ·{' '}
+                        <strong className="font-mono text-emerald-700">
+                          {formatSoles(selectedEntry.lastPayment.amount)}
+                        </strong>
+                        {selectedEntry.lastPayment.paymentMethod
+                          ? ` (${selectedEntry.lastPayment.paymentMethod})`
+                          : ''}
+                        {selectedEntry.lastPayment.receiptNumber
+                          ? ` · ${selectedEntry.lastPayment.receiptNumber}`
+                          : ''}
+                      </span>
+                    ) : (
+                      <span>Sin pagos previos registrados</span>
+                    )}
                   </div>
                 </div>
               </div>
 
-              <PaymentMethodSelector
-                value={paymentMethod}
-                onChange={setPaymentMethod}
-                accent="emerald"
-              />
-
-              <EvidenceAttachmentInput
-                value={evidence}
-                onChange={setEvidence}
-              />
-
-              {existingDayAmount > 0 && validAmount > 0 && (
-                <p className="text-[11px] text-slate-600 font-mono tabular-nums">
-                  Ya tiene {formatSoles(existingDayAmount)} en el Día {safeDay} → Nuevo total del día:{' '}
-                  <span className="font-bold text-slate-900">
-                    {formatSoles(roundCurrency(existingDayAmount + validAmount))}
-                  </span>
-                </p>
+              {/* Cross-month notice */}
+              {isFromDifferentPeriodOrScope && (
+                <div className="px-3 py-2 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900">
+                  Este alumno figura registrado en{' '}
+                  <strong>
+                    {MONTH_NAMES[selectedEntry.latestMonthIndex]} {selectedEntry.latestYear}
+                  </strong>{' '}
+                  ({selectedEntry.modality}). Al guardar se creará su ficha en{' '}
+                  <strong>
+                    {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year} ({activeModality})
+                  </strong>{' '}
+                  conservando todos sus datos sin volver a inscribirlo.
+                </div>
               )}
+
+              {/* Duplicate Payment Guard Alert */}
+              {targetStatus.isFullyPaid && (
+                <div className="px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-300 flex items-start gap-2 text-[11px] text-amber-950">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div>
+                    <strong>Posible cobro duplicado:</strong> Este alumno ya pagó el total de su pensión en{' '}
+                    <strong>
+                      {MONTH_NAMES[parsedDate.monthIndex]} {parsedDate.year}
+                    </strong>{' '}
+                    ({formatSoles(targetStatus.paid)}). Verifica antes de ingresar un nuevo abono.
+                  </div>
+                </div>
+              )}
+
+              {/* Payment Entry Fields */}
+              <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      N° de Boleta / Comprobante
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={40}
+                      value={receiptNumber}
+                      onChange={(e) => setReceiptNumber(e.target.value)}
+                      placeholder="Ej. Bol. 001-045"
+                      className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        Monto a cobrar (S/) *
+                      </label>
+                      {targetStatus.debt > 0 ? (
+                        <button
+                          type="button"
+                          onClick={handleAutocompleteDebt}
+                          className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 cursor-pointer tabular-nums"
+                        >
+                          {amountIsAuto
+                            ? 'Autocompletado'
+                            : `Completar (${formatSoles(targetStatus.debt)})`}
+                        </button>
+                      ) : selectedEntry.usualPension > 0 ? (
+                        <button
+                          type="button"
+                          onClick={handleAutocompleteDebt}
+                          className="text-[11px] font-medium text-amber-700 hover:text-amber-900 underline underline-offset-2 cursor-pointer tabular-nums"
+                        >
+                          Usar pensión ({formatSoles(selectedEntry.usualPension)})
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="relative">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-mono font-bold text-slate-500">
+                        S/
+                      </span>
+                      <input
+                        ref={amountInputRef}
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        autoFocus={Boolean(initialStudentId || initialStudentOverride)}
+                        value={amountStr}
+                        onChange={(e) => {
+                          setAmountStr(e.target.value);
+                          setAmountIsAuto(false);
+                        }}
+                        placeholder="0.00"
+                        className="w-full pl-9 pr-3 py-2 text-sm font-mono font-bold text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-emerald-700 tabular-nums"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <PaymentMethodSelector
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  accent="emerald"
+                />
+
+                <EvidenceAttachmentInput
+                  value={evidence}
+                  onChange={setEvidence}
+                />
+
+                {targetStatus.existingDayAmount > 0 && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 font-mono tabular-nums">
+                    Ya tiene {formatSoles(targetStatus.existingDayAmount)} en el Día {safeDay}
+                    {validAmount > 0 && (
+                      <>
+                        {' '}
+                        → Nuevo total del día:{' '}
+                        <strong className="text-amber-950">
+                          {formatSoles(roundCurrency(targetStatus.existingDayAmount + validAmount))}
+                        </strong>
+                      </>
+                    )}
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
@@ -1488,7 +2144,7 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!selectedStudent || validAmount <= 0}
+              disabled={!selectedEntry || validAmount <= 0}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 rounded-lg cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
@@ -1497,6 +2153,15 @@ export const RegisterPaymentModal: React.FC<RegisterPaymentModalProps> = ({
           </div>
         </form>
       </div>
+
+      {selectedEntry && (
+        <StudentPhotoViewerModal
+          isOpen={photoViewerOpen}
+          photoDataUrl={displayedPhotoUrl}
+          studentName={selectedEntry.fullName}
+          onClose={() => setPhotoViewerOpen(false)}
+        />
+      )}
     </div>
   );
 };
